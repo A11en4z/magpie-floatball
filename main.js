@@ -638,6 +638,26 @@ async function runSelftest() {
     if (await evaluate("document.getElementById('live').textContent !== '路由 · 空闲'"))
       errors.push('简约路由状态异常 ' + id);
     await shoot('compact-' + id, panel);
+    const usage = state.usage.today;
+    const usageError = state.errors.usage;
+    state.errors.usage = '';
+    for (const [input, cacheRead, cacheWrite, cacheUnknown, expected] of [
+      [30, 80, 10, 20, '80.00%'], [10, 0, 0, 10, '—'],
+      [10, 0, 0, 0, '0.00%'], [0, 10, 0, 0, '100.00%'],
+    ]) {
+      state.usage.today = { calls: 1, input, cacheRead, cacheWrite, cacheUnknown, output: 100, cost: 0 };
+      panel.webContents.send('snapshot', snapshot());
+      await delay(45);
+      const hit = await evaluate(`(() => {
+        const cells = document.querySelectorAll('#today b');
+        return cells.length === 4 && [...cells].every(c => c.scrollWidth <= c.clientWidth)
+          ? cells[3].textContent : null;
+      })()`);
+      if (hit !== expected) errors.push('简约缓存命中率异常 ' + id + ' / ' + expected + ' / ' + hit);
+    }
+    state.usage.today = usage;
+    state.errors.usage = usageError;
+    panel.webContents.send('snapshot', snapshot());
     await evaluate("document.getElementById('mode').click()");
     await delay(120);
     placePanel();

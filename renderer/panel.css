@@ -506,9 +506,9 @@ body:is([data-i='1'],[data-i='3']) .bar {
 .priority .balanceText { grid-column: 4 / -1; }
 #today {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   padding-top: 5px;
   text-align: center;
 }
 #today > div + div { border-left: 1px solid var(--line); }
-#today b { display: block; font-size: 16px; line-height: 1.2; }
+#today b { display: block; font-size: 14px; letter-spacing: -0.3px; line-height: 1.2; }

@@ -15,6 +15,16 @@
     return String(Math.round(n));
   }
 
+  function cacheHitRate(u) {
+    if (!u) return '—';
+    const prompt = u.input + u.cacheRead + u.cacheWrite - u.cacheUnknown;
+    if (prompt <= 0) return '—';
+    if (!u.cacheRead) return '0.00%';
+    if (u.cacheRead === prompt) return '100.00%';
+    const percent = 100 * u.cacheRead / prompt;
+    return Math.min(99.99, Math.max(0.01, percent)).toFixed(2) + '%';
+  }
+
   function fmtCost(v) {
     if (!v) return '$0';
     if (v >= 100) return '$' + v.toFixed(0);
@@ -299,6 +309,7 @@
       ['今日请求', u?.calls.toLocaleString()],
       ['Token', u && fmtTokens(u.input + u.output + u.cacheRead)],
       ['预估费用', u && fmtCost(u.cost)],
+      ['缓存命中率', cacheHitRate(u)],
     ]) {
       const cell = el('div');
       cell.append(el('small', '', label), el('b', '', value ?? '—'));
