@@ -1,0 +1,98 @@
+body {
+  --ink: #132b48;
+  --text: #455e7b;
+  --sub: #556d88;
+  --accent: #1368db;
+  --bright: #419bf8;
+  --aqua: #17a7bd;
+  --good: #008664;
+  --signal: #0ab78a;
+  --warn: #ca5c20;
+  --red: #ee5040;
+  --track: #bbcfe687;
+  --edge: #ffffffb0;
+  --line: #718ba82e;
+  --glass: linear-gradient(140deg, #ffffffcb, #e6f4ffc9 70%, #fbfdffd9);
+  --tile: #ffffff83;
+  --radius: 30px;
+  --inner: 18px;
+  --shadow: 0 22px 48px -13px #1f4a7f44, 0 5px 9px #284b7f0c, inset 0 1px 1px #fff;
+  --on: #fff;
+  --wall: #173854;
+  --back: #edf6ff;
+  --glow: #ffffff9c;
+  --accentInk: white;
+  --stroke: 6px;
+}
+body[data-i='1'] {
+  --ink: #f1f7ff;
+  --text: #c3cde4;
+  --sub: #a2b2cc;
+  --accent: #60e5cc;
+  --bright: #44bebf;
+  --aqua: #ab9eff;
+  --good: #6be6b7;
+  --signal: #51ebbb;
+  --red: #ff776d;
+  --warn: #ffb284;
+  --track: #c1e2ff24;
+  --edge: #acd8ff3d;
+  --line: #9cbbce2f;
+  --glass: linear-gradient(126deg, #111e34ee, #0d162ad6 47%, #171d34ef);
+  --tile: #94b6e210;
+  --radius: 22px;
+  --inner: 13px;
+  --shadow: 0 22px 60px -10px #03061099, inset 0 1px 1px #ecf5ff18;
+  --on: #214a51;
+  --wall: #f1fbff;
+  --back: #19263e;
+  --glow: #95fbff21;
+  --accentInk: #082b34;
+  --stroke: 5px;
+}
+body[data-i='2'] {
+  --ink: #442d28;
+  --text: #72554b;
+  --sub: #886856;
+  --accent: #b94728;
+  --bright: #eb7746;
+  --aqua: #bd8432;
+  --good: #457057;
+  --signal: #49ab78;
+  --warn: #bc4217;
+  --red: #df4146;
+  --track: #d7bc9e55;
+  --edge: #fff7e7e0;
+  --line: #99765739;
+  --glass: linear-gradient(140deg, #fffaf2f7, #fdf2e4ef);
+  --tile: #fae7d7a1;
+  --radius: 26px;
+  --inner: 15px;
+  --shadow: 0 16px 44px -10px #7d36233d, 0 1px 4px #3b271126;
+  --on: #fffaf4;
+  --wall: #562b1a;
+  --back: #fff8ed;
+  --glow: #fff9;
+  --stroke: 6px;
+}
+
+body[data-i='0'] {
+  --glass: linear-gradient(135deg, #f5fcffbc, #d7ebff91 58%, #eaf6ffae);
+  --tile: #ffffff62;
+  --text: #314e6c;
+  --sub: #425b75;
+  --accent: #075bbf;
+  --edge: #ffffffe0;
+}
+body[data-i='1'] {
+  --glass: linear-gradient(146deg, #121f37b8, #0a14288c 58%, #161831a4);
+  --tile: #9fc5ff12;
+  --edge: #afd8ff40;
+  --sub: #b7c6de;
+}
+body[data-i='2'] {
+  --glass: linear-gradient(145deg, #fffaf1b9, #ffebd290 62%, #ffecdfa4);
+  --tile: #fff6e75c;
+  --sub: #704d3d;
+  --edge: #fff7e3ad;
+}

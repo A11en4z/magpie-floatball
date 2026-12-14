@@ -1,0 +1,679 @@
+'use strict';
+const { app, BrowserWindow, Menu, ipcMain, screen } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const magpie = require('./lib/magpie');
+
+const SELFTEST = process.argv.includes('--selftest');
+if (SELFTEST) app.setPath('userData', path.join(__dirname, 'AIWorkSpace', 'test-profile'));
+const nativeGlass =
+  !SELFTEST && process.platform === 'win32' && Number(require('node:os').release().split('.')[2]) >= 22621;
+const themeFile = path.join(app.getPath('userData'), 'theme.json');
+const validTheme = (value) => [0, 1, 2].includes(value);
+function loadTheme() {
+  try {
+    const { theme } = JSON.parse(fs.readFileSync(themeFile, 'utf8'));
+    if (validTheme(theme)) return theme;
+  } catch {}
+  return 0;
+}
+let theme = SELFTEST ? 0 : loadTheme();
+function selectTheme(id) {
+  if (!validTheme(id)) return false;
+  if (!SELFTEST) {
+    try {
+      fs.mkdirSync(path.dirname(themeFile), { recursive: true });
+      fs.writeFileSync(themeFile + '.tmp', JSON.stringify({ theme: id }));
+      fs.renameSync(themeFile + '.tmp', themeFile);
+    } catch {
+      return false;
+    }
+  }
+  theme = id;
+  broadcast();
+  return true;
+}
+
+const BALL_SIZE = 64;
+const PANEL_W = 400;
+const PANEL_H = 720;
+const owner = Number(process.argv.find((a) => a.startsWith('--magpie-owner='))?.split('=')[1]);
+const config = path.join(require('node:os').homedir(), '.config', 'magpie');
+let pollMs = 60000;
+let pollTimer;
+let opacity = 1;
+
+function applyPluginSettings() {
+  const { readSettings } = require('./lib/settings');
+  const settings = readSettings(config, owner);
+  if (!settings) {
+    app.isQuitting = true;
+    app.quit();
+    return false;
+  }
+  if (Math.abs(ball.getSize()[0] - settings.size) > 2) {
+    resizeWindow(ball, settings.size, settings.size);
+    if (panel.isVisible()) placePanel();
+  }
+  if (settings.opacity !== opacity) {
+    opacity = settings.opacity;
+    ball.setOpacity(opacity);
+  }
+  if (settings.pollMs !== pollMs) {
+    pollMs = settings.pollMs;
+    if (pollTimer) scheduleTick();
+  }
+  return true;
+}
+
+function scheduleTick() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    pollTimer = null;
+    try {
+      await tick();
+    } finally {
+      scheduleTick();
+    }
+  }, pollMs);
+}
+const GROUPS_MS = 5 * 60 * 1000;
+
+let ball = null;
+let panel = null;
+let contentHeight = PANEL_H;
+let drag = null;
+
+const state = {
+  addr: magpie.gatewayAddr(),
+  quotas: [],
+  usage: { today: null, d7: null, d30: null },
+  groups: [],
+  errors: { quotas: '', usage: '', groups: '' },
+  fetchedAt: { quotas: 0, usage: 0, groups: 0 },
+};
+
+const webPrefs = (offscreen) => ({
+  preload: path.join(__dirname, 'preload.js'),
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+  offscreen: !!offscreen,
+});
+
+function posFile() {
+  return path.join(app.getPath('userData'), 'position.json');
+}
+
+function loadPosition() {
+  try {
+    const j = JSON.parse(fs.readFileSync(posFile(), 'utf8'));
+    if (Number.isFinite(j.x) && Number.isFinite(j.y)) return j;
+  } catch (_) {}
+  return null;
+}
+
+function savePosition() {
+  if (SELFTEST || !ball || ball.isDestroyed()) return;
+  try {
+    const [x, y] = ball.getPosition();
+    fs.mkdirSync(path.dirname(posFile()), { recursive: true });
+    fs.writeFileSync(posFile(), JSON.stringify({ x, y }));
+  } catch (_) {}
+}
+
+function createBall(offscreen) {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const saved = SELFTEST ? null : loadPosition();
+  const area = saved ? screen.getDisplayNearestPoint(saved).workArea : wa;
+  const x = saved
+    ? Math.max(area.x, Math.min(saved.x, area.x + area.width - 80))
+    : wa.x + wa.width - BALL_SIZE - 24;
+  const y = saved
+    ? Math.max(area.y, Math.min(saved.y, area.y + area.height - 80))
+    : wa.y + Math.round(wa.height * 0.62);
+  ball = new BrowserWindow({
+    width: BALL_SIZE,
+    height: BALL_SIZE,
+    x,
+    y,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: !offscreen,
+    backgroundColor: '#00000000',
+    webPreferences: webPrefs(offscreen),
+  });
+  ball.setAlwaysOnTop(true, 'screen-saver');
+  ball.loadFile(path.join(__dirname, 'renderer', 'ball.html'));
+  ball.on('closed', () => {
+    ball = null;
+  });
+}
+
+function createPanel(offscreen) {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const h = Math.min(PANEL_H, wa.height - 24);
+  panel = new BrowserWindow({
+    width: PANEL_W,
+    height: h,
+    backgroundMaterial: nativeGlass ? 'acrylic' : 'none',
+    x: wa.x + wa.width - PANEL_W - 24,
+    y: wa.y + 24,
+    frame: false,
+    transparent: !nativeGlass,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: webPrefs(offscreen),
+  });
+  panel.setAlwaysOnTop(true, 'screen-saver');
+  panel.on('show', syncRoutes);
+  panel.on('hide', stopHoverWatch);
+  panel.on('closed', stopHoverWatch);
+  panel.on('hide', syncRoutes);
+  panel.on('closed', () => {
+    stopRoutes?.();
+    stopRoutes = null;
+  });
+  panel.loadFile(path.join(__dirname, 'renderer', 'panel.html'));
+  panel.on('close', (e) => {
+    if (!app.isQuitting) {
+      e.preventDefault();
+      panel.hide();
+    }
+  });
+  panel.on('closed', () => {
+    panel = null;
+  });
+}
+
+function resizeWindow(win, width, height) {
+  win.setResizable(true);
+  win.setSize(width, height);
+  win.setResizable(false);
+}
+
+function placePanel() {
+  if (!ball || !panel || ball.isDestroyed() || panel.isDestroyed()) return;
+  const b = ball.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  {
+    const height = Math.min(PANEL_H, wa.height - 24, Math.max(160, contentHeight));
+    if (Math.abs(panel.getSize()[1] - height) > 3) resizeWindow(panel, PANEL_W, height);
+  }
+  const [pw, ph] = panel.getSize();
+  const centerX = b.x + b.width / 2;
+  let x = centerX > wa.x + wa.width / 2 ? b.x - pw - 12 : b.x + b.width + 12;
+  let y = b.y - 8;
+  x = Math.max(wa.x, Math.min(x, wa.x + wa.width - pw));
+  y = Math.max(wa.y, Math.min(y, wa.y + wa.height - ph));
+  panel.setPosition(Math.round(x), Math.round(y));
+}
+
+function snapshot() {
+  return {
+    theme,
+    native: nativeGlass,
+    addr: state.addr,
+    quotas: state.quotas,
+    usage: state.usage,
+    groups: state.groups,
+    errors: state.errors,
+    fetchedAt: state.fetchedAt,
+    now: Date.now(),
+  };
+}
+
+function broadcast() {
+  const snap = snapshot();
+  for (const w of [ball, panel]) {
+    if (w && !w.isDestroyed()) w.webContents.send('snapshot', snap);
+  }
+}
+
+const errText = (e) => String((e && e.message) || e || '未知错误').slice(0, 200);
+
+async function refreshQuotas() {
+  try {
+    state.quotas = await magpie.fetchQuotas();
+    state.errors.quotas = '';
+  } catch (e) {
+    state.errors.quotas = errText(e);
+  }
+  state.fetchedAt.quotas = Date.now();
+}
+
+async function refreshUsage() {
+  const periods = [
+    ['today', 'today'],
+    ['d7', '7d'],
+    ['d30', '30d'],
+  ];
+  let failed = '';
+  for (const [key, period] of periods) {
+    try {
+      state.usage[key] = await magpie.fetchUsage(period);
+    } catch (e) {
+      failed = errText(e);
+      state.usage[key] = null;
+    }
+  }
+  state.errors.usage = failed;
+  state.fetchedAt.usage = Date.now();
+}
+
+async function refreshGroups() {
+  const r = await magpie.runGroups();
+  state.groups = r.groups;
+  state.errors.groups = r.ok ? '' : r.error;
+  state.fetchedAt.groups = Date.now();
+}
+
+async function refreshForPanel() {
+  const jobs = [refreshUsage()];
+  if (!state.groups.length || Date.now() - state.fetchedAt.groups > GROUPS_MS) jobs.push(refreshGroups());
+  if (Date.now() - state.fetchedAt.quotas > 30000) jobs.push(refreshQuotas());
+  await Promise.all(jobs);
+}
+
+async function refreshAll() {
+  await Promise.all([refreshQuotas(), refreshUsage(), refreshGroups()]);
+}
+
+async function togglePanel() {
+  if (!panel || panel.isDestroyed()) return;
+  if (panel.isVisible()) {
+    panel.hide();
+    return;
+  }
+  return showPanel(false);
+}
+
+const LEAVE_DELAY_MS = 250;
+let hoverWatch;
+let cursorPosition = () => screen.getCursorScreenPoint();
+
+function stopHoverWatch() {
+  clearInterval(hoverWatch);
+  hoverWatch = undefined;
+}
+
+function containsPoint(win, point) {
+  if (!win || win.isDestroyed()) return false;
+  const { x, y, width, height } = win.getBounds();
+  return point.x >= x && point.x < x + width && point.y >= y && point.y < y + height;
+}
+
+function watchHoverPanel() {
+  stopHoverWatch();
+  let leftAt = null;
+  // Both native windows use screen coordinates. Allow time to cross the gap between them.
+  hoverWatch = setInterval(() => {
+    const point = cursorPosition();
+    if (drag || containsPoint(ball, point) || containsPoint(panel, point)) {
+      leftAt = null;
+      return;
+    }
+    const now = performance.now();
+    leftAt ??= now;
+    if (now - leftAt >= LEAVE_DELAY_MS) panel.hide();
+  }, 50);
+}
+
+async function showPanel(hover) {
+  if (drag || !panel || panel.isDestroyed() || panel.isVisible()) return;
+  placePanel();
+  if (hover) {
+    panel.showInactive();
+    watchHoverPanel();
+  } else {
+    panel.show();
+  }
+  await refreshForPanel();
+  broadcast();
+}
+
+function showMenu() {
+  const peak = state.quotas
+    .flatMap((q) =>
+      q.windows
+        .filter((w) => !w.aside && Number.isFinite(w.used))
+        .map((w) => ({ source: q.name, label: w.name, used: w.used })),
+    )
+    .sort((a, b) => b.used - a.used)[0];
+  const menu = Menu.buildFromTemplate([
+    {
+      label: peak
+        ? peak.source + ' · ' + peak.label + ' 已用 ' + Math.round(peak.used) + '%'
+        : '暂无额度读数',
+      enabled: false,
+    },
+    { type: 'separator' },
+    {
+      label: '主题',
+      submenu: ['湖光', '极夜', '云杏'].map((label, id) => ({
+        label,
+        type: 'radio',
+        checked: id === theme,
+        click: () => selectTheme(id),
+      })),
+    },
+    {
+      label: '立即刷新',
+      click: () => {
+        refreshAll().then(broadcast);
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出悬浮球',
+      click: () => {
+        app.isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  menu.popup({ window: ball && !ball.isDestroyed() ? ball : undefined });
+}
+
+let watchingRoutes = false;
+let stopRoutes;
+function syncRoutes() {
+  if (!panel || panel.isDestroyed()) return;
+  if (!watchingRoutes || !panel.isVisible()) {
+    stopRoutes?.();
+    stopRoutes = null;
+    panel.webContents.send('routes:data', { stop: true });
+  } else if (!stopRoutes) {
+    stopRoutes = require('./lib/routes').subscribe(magpie.baseUrl(), (data) => {
+      if (panel && !panel.isDestroyed()) panel.webContents.send('routes:data', data);
+    });
+  }
+}
+
+function registerIpc() {
+  ipcMain.handle('theme:set', (event, id) => event.sender === panel?.webContents && selectTheme(id));
+  ipcMain.on('routes:watch', (event, on) => {
+    if (event.sender !== panel?.webContents) return;
+    watchingRoutes = on === true;
+    syncRoutes();
+  });
+
+  ipcMain.on('panel:rendered', (event, height) => {
+    if (event.sender !== panel?.webContents || !Number.isFinite(height)) return;
+    contentHeight = Math.ceil(height);
+    if (panel.isVisible()) placePanel();
+  });
+  ipcMain.handle('snapshot:get', () => snapshot());
+
+  ipcMain.on('ball:drag-start', () => {
+    if (!ball || ball.isDestroyed()) return;
+    const p = screen.getCursorScreenPoint();
+    const [x, y] = ball.getPosition();
+    drag = { cx: p.x, cy: p.y, x, y, moved: false };
+  });
+
+  ipcMain.on('ball:drag-move', () => {
+    if (!drag || !ball || ball.isDestroyed()) return;
+    const p = screen.getCursorScreenPoint();
+    const dx = p.x - drag.cx;
+    const dy = p.y - drag.cy;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    ball.setPosition(drag.x + dx, drag.y + dy);
+    if (panel && !panel.isDestroyed() && panel.isVisible()) placePanel();
+  });
+
+  ipcMain.on('ball:drag-end', () => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    if (moved) savePosition();
+    else togglePanel();
+  });
+
+  ipcMain.on('ball:drag-cancel', () => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    if (moved) savePosition();
+  });
+
+  ipcMain.on('ball:menu', showMenu);
+  ipcMain.on('panel:show', (event) => {
+    if (event.sender === ball?.webContents) showPanel(true);
+  });
+  let refreshing = false;
+  ipcMain.on('panel:refresh', async (event) => {
+    if (event.sender !== panel?.webContents || refreshing) return;
+    refreshing = true;
+    try {
+      await refreshAll();
+      broadcast();
+    } finally {
+      refreshing = false;
+    }
+  });
+  ipcMain.on('panel:main', (event) => {
+    if (event.sender !== panel?.webContents) return;
+    const child = require('node:child_process').spawn(magpie.resolveBin(), [], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    child.on('error', (e) => console.error(errText(e)));
+    child.unref();
+    panel.hide();
+  });
+  ipcMain.on('panel:close', () => {
+    if (panel && !panel.isDestroyed()) panel.hide();
+  });
+}
+
+async function tick() {
+  await refreshQuotas();
+  if (panel && !panel.isDestroyed() && panel.isVisible()) await refreshForPanel();
+  broadcast();
+}
+
+async function runSelftest() {
+  const errors = [];
+  const rendered = new Promise((resolve) => {
+    ipcMain.once('panel:rendered', () => resolve('ok'));
+    setTimeout(() => resolve('timeout'), 30000);
+  });
+  await refreshAll();
+  broadcast();
+  if ((await rendered) === 'timeout') errors.push('面板 30 秒内没有完成渲染');
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  await delay(800);
+  const shots = {};
+  const shoot = async (name, w) => {
+    try {
+      const img = await w.webContents.capturePage();
+      const output = path.join(__dirname, 'AIWorkSpace', 'screens');
+      fs.mkdirSync(output, { recursive: true });
+      const file = path.join(output, 'selftest-' + name + '.png');
+      fs.writeFileSync(file, img.toPNG());
+      shots[name] = { file, width: img.getSize().width, height: img.getSize().height };
+    } catch (e) {
+      errors.push(name + ' 截图失败：' + errText(e));
+    }
+  };
+  await shoot('ball', ball);
+
+  const evaluate = (code) => panel.webContents.executeJavaScript(code);
+  const metrics = await evaluate(`(() => {
+    const quota = document.querySelector('#quota');
+    const first = quota.querySelector('.pq-card');
+    const count = quota.querySelectorAll('.pq-card').length;
+    const copies = [];
+    if (first) while (copies.length + count < 14) {
+      const copy = first.cloneNode(true);
+      copies.push(copy);
+      quota.querySelector('.pq-foot').before(copy);
+    }
+    const bottom = document.querySelector('.view').getBoundingClientRect().bottom;
+    const cards = Array.from(quota.querySelectorAll('.pq-card'));
+    const visible = cards.filter(c => c.getBoundingClientRect().bottom <= bottom).length;
+    copies.forEach(c => c.remove());
+    return {visible, count, overflow: quota.scrollWidth > quota.clientWidth};
+  })()`);
+  if (metrics.overflow) errors.push('额度面板发生横向溢出');
+  for (const page of ['usage', 'route', 'quota']) {
+    const ok = await evaluate(`(() => {
+      document.querySelector('[data-page="${page}"]').click();
+      const section = document.getElementById('${page}');
+      return !section.hidden && section.childElementCount > 0 &&
+        document.querySelectorAll('section:not([hidden])').length === 1 &&
+        !document.getElementById('usage').textContent.includes('按 Agent');
+    })()`);
+    if (!ok) errors.push('页签切换失败 ' + page);
+    await delay(150);
+    placePanel();
+    await delay(200);
+    metrics[page] = [contentHeight, panel.getSize()[1]];
+    await shoot(page === 'quota' ? 'panel' : page, panel);
+    const clipped = await evaluate(
+      `document.querySelector('.view').scrollHeight - document.querySelector('.view').clientHeight > 1`,
+    );
+    if (
+      clipped &&
+      panel.getSize()[1] < PANEL_H &&
+      panel.getSize()[1] < screen.getPrimaryDisplay().workArea.height - 24
+    )
+      errors.push('面板高度不足 ' + page);
+  }
+
+  for (const id of [1, 2, 0]) {
+    await evaluate('document.querySelectorAll("[data-theme]")[' + id + '].click()');
+    await delay(180);
+    placePanel();
+    await delay(150);
+    const value = await evaluate('document.body.dataset.i');
+    const ballValue = await ball.webContents.executeJavaScript('document.body.dataset.i');
+    if (+value !== id || +ballValue !== id) errors.push('主题同步失败 ' + id);
+    if (
+      await evaluate(
+        'document.querySelector(".view").scrollWidth > document.querySelector(".view").clientWidth',
+      )
+    )
+      errors.push('主题横向溢出 ' + id);
+    await shoot('theme-' + id, panel);
+    await shoot('orb-' + id, ball);
+  }
+  const outside = { x: -10000, y: -10000 };
+  cursorPosition = () => outside;
+  const click = { before: panel.isVisible(), after: false };
+  ball.webContents.sendInputEvent({ type: 'mouseDown', x: 32, y: 32, button: 'left', clickCount: 1 });
+  ball.webContents.sendInputEvent({ type: 'mouseUp', x: 32, y: 32, button: 'left', clickCount: 1 });
+  await delay(1500);
+  click.after = panel.isVisible();
+  if (click.before === click.after) errors.push('点击悬浮球没有切换面板显示状态');
+
+  panel.hide();
+  const pointer = (type, buttons = 0) =>
+    ball.webContents.executeJavaScript(
+      "document.getElementById('ball').dispatchEvent(new MouseEvent('" +
+        type +
+        "', {buttons:" +
+        buttons +
+        '}))',
+    );
+  await pointer('mouseenter');
+  await delay(500);
+  await pointer('mouseleave');
+  await delay(650);
+  if (panel.isVisible()) errors.push('移开鼠标后误展开');
+  await pointer('mouseenter', 1);
+  await delay(1100);
+  if (panel.isVisible()) errors.push('拖动时误展开');
+  const center = (win) => {
+    const { x, y, width, height } = win.getBounds();
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  cursorPosition = () => center(ball);
+  await pointer('mouseenter');
+  await delay(850);
+  if (panel.isVisible()) errors.push('悬停不足一秒时误展开');
+  await delay(400);
+  if (!panel.isVisible()) errors.push('悬停一秒后未展开');
+  await pointer('mouseleave');
+  await pointer('mouseenter');
+  await delay(1150);
+  if (!panel.isVisible()) errors.push('重复悬停收起了面板');
+  await pointer('mouseleave');
+  cursorPosition = () => outside;
+  await delay(150);
+  cursorPosition = () => center(panel);
+  await delay(450);
+  if (!panel.isVisible()) errors.push('从悬浮球进入面板时误收起');
+  cursorPosition = () => outside;
+  await delay(150);
+  cursorPosition = () => center(ball);
+  await delay(450);
+  if (!panel.isVisible()) errors.push('从面板返回悬浮球时误收起');
+  cursorPosition = () => outside;
+  await delay(450);
+  if (panel.isVisible() || hoverWatch) errors.push('离开悬浮球和面板后未自动收起');
+  showPanel(false);
+  await delay(450);
+  if (!panel.isVisible()) errors.push('单击展开的面板被自动收起');
+  panel.hide();
+  const result = {
+    ok: errors.length === 0,
+    errors,
+    theme,
+    native: nativeGlass,
+    addr: state.addr,
+    quotas: state.quotas.length,
+    groups: state.groups.length,
+    usage: { today: !!state.usage.today, d7: !!state.usage.d7, d30: !!state.usage.d30 },
+    stateErrors: state.errors,
+    metrics,
+    click,
+    shots,
+  };
+  process.stdout.write('SELFTEST ' + JSON.stringify(result) + '\n');
+  app.exit(result.ok ? 0 : 1);
+}
+
+async function start() {
+  createBall(SELFTEST);
+  createPanel(SELFTEST);
+  registerIpc();
+  if (SELFTEST) {
+    await runSelftest();
+    return;
+  }
+  if (owner) {
+    if (!applyPluginSettings()) return;
+    setInterval(applyPluginSettings, 1200);
+  }
+  await refreshQuotas();
+  broadcast();
+  scheduleTick();
+}
+
+if (!SELFTEST && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_, args) => {
+    if (args.some((a) => a.startsWith('--magpie-owner='))) return;
+    if (panel && !panel.isDestroyed()) {
+      placePanel();
+      panel.show();
+    }
+  });
+  app.on('before-quit', () => {
+    app.isQuitting = true;
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.whenReady().then(start);
+}

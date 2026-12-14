@@ -1,0 +1,329 @@
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+
+  function fmtTokens(n) {
+    if (!n) return '0';
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return String(Math.round(n));
+  }
+
+  function fmtCost(v) {
+    if (!v) return '$0';
+    if (v >= 100) return '$' + v.toFixed(0);
+    if (v >= 1) return '$' + v.toFixed(2);
+    if (v >= 0.01) return '$' + v.toFixed(3);
+    return '<$0.01';
+  }
+
+  function fmtRel(iso, now) {
+    const t = Date.parse(iso);
+    if (!t) return '';
+    const diff = t - now;
+    if (diff <= 0) return '待刷新';
+    const mins = Math.ceil(diff / 60000);
+    if (mins < 60) return mins + '分';
+    const hours = Math.floor(mins / 60);
+    if (hours < 48) return hours + '时' + (mins % 60) + '分';
+    return Math.floor(hours / 24) + '天' + (hours % 24) + '时';
+  }
+
+  function fmtClock(ms) {
+    if (!ms) return '';
+    return new Date(ms).toLocaleTimeString('zh-CN', { hour12: false });
+  }
+
+  const api = window.floatball;
+  let remaining = false,
+    period = 'today',
+    active = 'quota',
+    last;
+  const body = document.querySelector('.view');
+  const savedScroll = {};
+  const themeButtons = document.querySelectorAll('[data-theme]');
+  const tabs = document.querySelectorAll('[data-page]');
+  const emptyBox = (text) => el('div', 'empty', text);
+  function meter(value, hot = false) {
+    const bar = el('div', 'track' + (hot ? ' hot' : ''));
+    const fill = el('i');
+    fill.style.width = Math.min(100, Math.max(0, value)) + '%';
+    bar.append(fill);
+    return bar;
+  }
+  function allowance(w, now, ring) {
+    const name = { '5 hours': '5 小时', '7 days': '7 天', Month: '月度' }[w.name] || w.name || '窗口';
+    if (w.unlimited || !Number.isFinite(w.used)) {
+      const row = el('div', 'plain');
+      row.append(
+        el('span', '', name),
+        el(
+          'span',
+          '',
+          w.unlimited ? '不限量' : w.balanceText || w.display || String(w.balance ?? '暂无读数'),
+        ),
+      );
+      return row;
+    }
+    const pct = Math.round(remaining ? (w.remaining ?? Math.max(0, 100 - w.used)) : w.used);
+    const rel = fmtRel(w.resetsAt, now);
+    const row = el('div', ring ? 'dialunit' : 'bar' + (w.used >= 85 ? ' hot' : ''));
+    const date = Date.parse(w.resetsAt);
+    row.title = [
+      w.name,
+      w.display,
+      '已用 ' +
+        Math.round(w.used) +
+        '% · 剩余 ' +
+        Math.round(w.remaining ?? Math.max(0, 100 - w.used)) +
+        '%',
+      date ? '重置于 ' + new Date(date).toLocaleString('zh-CN') : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (ring) {
+      const dial = el('div', 'dial');
+      dial.style.setProperty('--val', Math.min(100, Math.max(0, pct)));
+      dial.style.setProperty('--tone', w.used >= 85 ? 'var(--accent)' : '#aa784e');
+      const number = el('span', '', pct);
+      number.append(el('sup', '', '%'));
+      dial.append(number);
+      row.append(el('label', '', name), dial, el('small', '', rel || '—'));
+    } else {
+      const track = meter(pct);
+      for (const pos of [w.marker, 100 * (1 - (date - now) / (1000 * w.period))]) {
+        if (pos > 0 && pos < 100) {
+          const tick = el('em');
+          tick.style.left = pos + '%';
+          track.append(tick);
+        }
+      }
+      row.append(el('span', '', name), track, el('b', '', pct + '%'), el('time', '', rel || '—'));
+    }
+    return row;
+  }
+  function account(q, now, ring) {
+    const card = el('div', 'pq-card ' + (ring ? 'dialrow' : 'q'));
+    const line = el('div', 'row');
+    const name = q.name || q.provider;
+    const plan = { prolite: 'Pro Lite', plus: 'Plus', pro: 'Pro' }[q.plan] || q.plan;
+    const info = [name, plan, q.user].filter(Boolean).join(' · ');
+    line.title = info;
+    line.append(brand(name), el('b', '', name));
+    if (ring) {
+      const label = el('div', 'plan');
+      label.title = info;
+      label.append(line, el('span', '', plan || q.user || ''));
+      if (plan && q.user) label.append(el('span', '', q.user));
+      card.append(label);
+    } else {
+      if (plan) line.append(el('span', 'tag', plan));
+      if (q.user) line.append(el('small', '', q.user));
+      card.append(line);
+    }
+    const rings = el('div', 'rings');
+    for (const w of q.windows) {
+      const row = allowance(w, now, ring);
+      if (row.classList.contains('dialunit')) rings.append(row);
+      else card.append(row);
+    }
+    if (rings.childElementCount) {
+      if (rings.childElementCount < 3)
+        rings.classList.add(rings.childElementCount === 1 ? 'single' : 'double');
+      card.append(rings);
+    }
+    if (q.balance) {
+      const bal = el('div', 'balance');
+      bal.append(el('strong', '', q.balance));
+      for (const part of q.balanceSplit) bal.append(el('small', '', part.label + ' ' + part.text));
+      card.append(bal);
+    }
+    if (q.error) card.append(el('div', 'err', q.error));
+    if (q.resets?.count) card.append(el('div', 'extra', '储备重置 × ' + q.resets.count));
+    if (!q.balance && !q.windows.length && !q.error) card.append(el('div', 'extra', '暂无读数'));
+    return card;
+  }
+  function renderQuota(root, snap) {
+    root.replaceChildren();
+    if (snap.errors.quotas || !snap.quotas.length)
+      return root.append(emptyBox(snap.errors.quotas || '暂无额度'));
+    const head = el('div', 'head');
+    const mode = el('button', '', remaining ? '剩余' : '已用');
+    mode.insertAdjacentHTML('beforeend', icon('flip', 14));
+    mode.onclick = () => {
+      remaining = !remaining;
+      renderQuota(root, snap);
+      measurePanel();
+    };
+    const rings = snap.theme === 2;
+    head.append(
+      el('b', '', '套餐额度'),
+      el('span', '', snap.quotas.length + ' 个账户'),
+      el('span', 'grow'),
+      mode,
+    );
+    if (!rings) head.append(el('span', 'reset', '距重置'));
+    const list = el('div', rings ? 'dials' : 'stack');
+    for (const q of snap.quotas) list.append(account(q, snap.now, rings));
+    list.append(el('div', 'pq-foot'));
+    root.append(head, list);
+  }
+
+  function renderUsage(root, snap) {
+    root.replaceChildren();
+    const periods = el('div', 'periods');
+    for (const [id, name] of [
+      ['today', '今天'],
+      ['d7', '近 7 天'],
+      ['d30', '近 30 天'],
+    ]) {
+      const btn = el('button', period === id ? 'on' : '', name);
+      btn.onclick = () => {
+        period = id;
+        renderUsage(root, snap);
+        measurePanel();
+      };
+      periods.append(btn);
+    }
+    periods.append(el('span', 'grow'), el('small', 'pq-sub', '请求趋势'));
+    root.append(periods);
+    const u = snap.usage[period];
+    if (!u) return root.append(emptyBox(snap.errors.usage || '正在读取用量…'));
+    const stats = el('div', 'box stats'),
+      total = el('div', 'total');
+    for (const [key, value] of [
+      ['请求次数', u.calls.toLocaleString()],
+      ['Token', fmtTokens(u.input + u.output + u.cacheRead)],
+      ['错误', u.errors],
+      ['预估费用', fmtCost(u.cost)],
+    ]) {
+      const block = el('div');
+      block.append(el('span', '', key), el('b', '', value));
+      total.append(block);
+    }
+    stats.append(total);
+    if (u.series.length) {
+      stats.insertAdjacentHTML('beforeend', chart(u.series.map((x) => x.calls)));
+      const labels = el('div', 'labels');
+      const step = Math.ceil(u.series.length / 5);
+      u.series.forEach((item, i) => {
+        if (i % step === 0) labels.append(el('span', '', item.label));
+      });
+      stats.append(labels);
+      stats.title = u.series.map((x) => x.label + ' · ' + x.calls + ' 次').join('\n');
+    }
+    const head = el('div', 'head');
+    head.append(el('b', '', '模型分布'), el('span', 'grow'), el('span', '', '请求次数 / 费用'));
+    root.append(stats, head);
+    if (!u.models.length) root.append(emptyBox('暂无请求'));
+    for (const m of u.models) {
+      const row = el('div', 'metric');
+      row.title = [m.name, m.sub].filter(Boolean).join(' · ');
+      row.append(
+        brand(m.name + ' ' + m.sub),
+        el('b', '', m.name),
+        meter((100 * m.calls) / Math.max(u.calls, 1)),
+        el('small', '', m.calls.toLocaleString()),
+        el('strong', '', fmtCost(m.cost)),
+      );
+      root.append(row);
+    }
+  }
+
+  function renderRoute(root, snap) {
+    const opened = new Set(Array.from(root.querySelectorAll('details[open]'), (d) => d.dataset.group));
+    root.replaceChildren();
+    if (!snap.groups.length) return root.append(emptyBox(snap.errors.groups || '暂无路由组'));
+    const picks = el('div', 'pr-picks');
+    for (const g of snap.groups) {
+      const box = el('details');
+      box.dataset.group = g.id;
+      box.open = opened.has(g.id);
+      box.ontoggle = () => {
+        if (active === 'route') measurePanel();
+      };
+      const head = el('summary', 'pr-pick');
+      head.append(brand(g.name));
+      head.title = g.id + ' · ' + g.routing;
+      head.append(el('span', 'pr-gname', g.name), el('span', 'pq-sub', g.routing || g.id));
+      box.append(head);
+      for (const m of g.members) {
+        const row = el('div', 'member' + (m.served ? '' : ' off'), m.model);
+        if (m.note) row.append(el('span', 'pq-sub', m.note));
+        box.append(row);
+      }
+      picks.append(box);
+    }
+    root.append(el('div', 'head', snap.groups.length + ' 个路由组'), picks);
+  }
+
+  function measurePanel() {
+    const height =
+      document.querySelector('header').offsetHeight +
+      document.querySelector('nav').offsetHeight +
+      document.querySelector('footer').offsetHeight +
+      $(active).offsetHeight +
+      12;
+    api.rendered(height);
+  }
+  function footer() {
+    if (!last) return;
+    const key = { quota: 'quotas', usage: 'usage', route: 'groups' }[active];
+    $('foot').textContent = last.errors[key]
+      ? '读取异常'
+      : last.fetchedAt[key]
+        ? '更新于 ' + fmtClock(last.fetchedAt[key])
+        : '正在读取…';
+    measurePanel();
+  }
+  function render(snap) {
+    last = snap;
+    document.body.dataset.i = String(snap.theme);
+    document.body.classList.toggle('native', snap.native);
+    document.body.classList.toggle('fallback', !snap.native);
+    for (const b of themeButtons) b.setAttribute('aria-pressed', String(+b.dataset.theme === snap.theme));
+    renderQuota($('quota'), snap);
+    renderUsage($('usage'), snap);
+    renderRoute($('groups'), snap);
+    footer();
+  }
+  for (const btn of tabs) {
+    btn.insertAdjacentHTML('afterbegin', icon(btn.dataset.page, 15));
+    btn.onclick = () => {
+      savedScroll[active] = body.scrollTop;
+      active = btn.dataset.page;
+      for (const b of tabs) {
+        b.classList.toggle('on', b === btn);
+        b.setAttribute('aria-pressed', String(b === btn));
+        $(b.dataset.page).hidden = b !== btn;
+      }
+      body.scrollTop = savedScroll[active] || 0;
+      api.watchRoutes(active === 'route');
+      footer();
+    };
+  }
+  for (const btn of themeButtons)
+    btn.onclick = async () => {
+      if (!(await api.setTheme(+btn.dataset.theme))) $('foot').textContent = '主题保存失败';
+    };
+  for (const [id, key] of [
+    ['refresh', 'sync'],
+    ['open', 'open'],
+    ['close', 'close'],
+  ])
+    $(id).innerHTML = icon(key);
+  $('refresh').onclick = api.refresh;
+  $('open').onclick = api.openMain;
+  $('close').onclick = api.closePanel;
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') api.closePanel();
+  });
+  api.onSnapshot(render);
+  api.getSnapshot().then(render);
+})();

@@ -1,0 +1,24 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('floatball', {
+  setTheme: (id) => ipcRenderer.invoke('theme:set', id),
+  watchRoutes: (on) => ipcRenderer.send('routes:watch', on),
+  onRoutes: (cb) => ipcRenderer.on('routes:data', (_, data) => cb(data)),
+  getSnapshot: () => ipcRenderer.invoke('snapshot:get'),
+  onSnapshot: (cb) => {
+    const handler = (_event, snap) => cb(snap);
+    ipcRenderer.on('snapshot', handler);
+    return () => ipcRenderer.removeListener('snapshot', handler);
+  },
+  dragStart: () => ipcRenderer.send('ball:drag-start'),
+  dragMove: () => ipcRenderer.send('ball:drag-move'),
+  dragEnd: () => ipcRenderer.send('ball:drag-end'),
+  dragCancel: () => ipcRenderer.send('ball:drag-cancel'),
+  menu: () => ipcRenderer.send('ball:menu'),
+  showPanel: () => ipcRenderer.send('panel:show'),
+  refresh: () => ipcRenderer.send('panel:refresh'),
+  openMain: () => ipcRenderer.send('panel:main'),
+  closePanel: () => ipcRenderer.send('panel:close'),
+  rendered: (height) => ipcRenderer.send('panel:rendered', height),
+});
