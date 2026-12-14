@@ -1,6 +1,6 @@
 {
   "name": "magpie-floatball",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Magpie 桌面悬浮球插件 · 额度、用量与实时路由 / A floating Windows dashboard for Magpie",
   "main": "main.js",
@@ -8,9 +8,6 @@
     "start": "electron .",
     "selftest": "electron . --selftest",
     "setup": "install-electron"
-  },
-  "devDependencies": {
-    "electron": "^45.7.0"
   },
   "exports": {
     "./server": "./plugin/host.mjs",
@@ -38,5 +35,8 @@
       "file": "plugin/page/index.html"
     },
     "permissions": []
+  },
+  "dependencies": {
+    "electron": "45.7.0"
   }
 }

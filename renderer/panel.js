@@ -263,7 +263,65 @@
     root.append(el('div', 'head', snap.groups.length + ' 个路由组'), picks);
   }
 
+  let compact = localStorage.getItem('compact') === '1';
+  function renderSummary(snap) {
+    const list = $('priorities');
+    list.replaceChildren();
+    const accounts = snap.quotas.map(q => {
+      const name = q.name || q.provider;
+      const peers = snap.quotas.filter(item => (item.name || item.provider) === name);
+      const label = peers.length > 1 ? name + ' ' + (peers.indexOf(q) + 1) : name;
+      const windows = q.windows.filter(w => !w.aside && !w.unlimited && Number.isFinite(w.used));
+      return { q, label, w: windows.sort((a, b) => b.used - a.used)[0] };
+    }).sort((a, b) => (b.w?.used ?? -1) - (a.w?.used ?? -1));
+    if (snap.errors.quotas || !accounts.length) {
+      list.append(el('span', '', snap.errors.quotas ? '额度读取异常' : '暂无额度'));
+    } else for (const { q, label, w } of accounts.slice(0, 3)) {
+      const row = el('div', 'priority');
+      const name = q.name || q.provider;
+      const cycle = { '5 hours': '5小时', '7 days': '7天', Month: '月度' }[w?.name] || w?.name;
+      row.title = [name, q.plan, q.user, cycle, q.error].filter(Boolean).join(' · ');
+      row.append(brand(name), el('b', '', label), el('small', '', cycle));
+      if (w) {
+        row.append(meter(w.used, w.used >= 85), el('strong', '', '已用 ' + Math.round(w.used) + '%'),
+          el('small', '', fmtRel(w.resetsAt, snap.now) || '—'));
+        row.lastChild.title = '距重置';
+      } else {
+        const fallback = q.windows.find(item => !item.aside);
+        row.append(el('span', 'balanceText', q.error ? '读取异常' : q.balance ||
+          (fallback?.unlimited ? '不限量' : fallback?.balanceText || fallback?.display || '暂无读数')));
+      }
+      list.append(row);
+    }
+    const u = snap.errors.usage ? null : snap.usage.today;
+    $('today').replaceChildren();
+    for (const [label, value] of [
+      ['今日请求', u?.calls.toLocaleString()],
+      ['Token', u && fmtTokens(u.input + u.output + u.cacheRead)],
+      ['预估费用', u && fmtCost(u.cost)],
+    ]) {
+      const cell = el('div');
+      cell.append(el('small', '', label), el('b', '', value ?? '—'));
+      $('today').append(cell);
+    }
+  }
+
+  function applyMode() {
+    document.body.classList.toggle('compact', compact);
+    $('mode').textContent = compact ? '完整' : '简约';
+    $('mode').title = compact ? '切换到完整模式' : '切换到简约模式';
+    api.watchRoutes(compact || active === 'route');
+    if (last) render(last);
+  }
+  $('mode').onclick = () => {
+    compact = !compact;
+    localStorage.setItem('compact', compact ? '1' : '0');
+    applyMode();
+  };
+  applyMode();
+
   function measurePanel() {
+    if (compact) return api.rendered(180, true);
     const height =
       document.querySelector('header').offsetHeight +
       document.querySelector('nav').offsetHeight +
@@ -285,9 +343,15 @@
   function render(snap) {
     last = snap;
     document.body.dataset.i = String(snap.theme);
+    document.body.style.setProperty('--tint', String((100 - snap.panelTransparency) / 100));
     document.body.classList.toggle('native', snap.native);
     document.body.classList.toggle('fallback', !snap.native);
     for (const b of themeButtons) b.setAttribute('aria-pressed', String(+b.dataset.theme === snap.theme));
+    if (compact) {
+      renderSummary(snap);
+      measurePanel();
+      return;
+    }
     renderQuota($('quota'), snap);
     renderUsage($('usage'), snap);
     renderRoute($('groups'), snap);
@@ -323,6 +387,9 @@
   $('close').onclick = api.closePanel;
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') api.closePanel();
+  });
+  window.addEventListener('resize', () => {
+    if (last && !compact) measurePanel();
   });
   api.onSnapshot(render);
   api.getSnapshot().then(render);

@@ -63,7 +63,7 @@
     stage.classList.remove('active');
   }
   async function travel(job, slot, back, color) {
-    if (!slot || paused || reduced.matches || job.canceled) return;
+    if (!slot || paused || reduced.matches || job.canceled || document.body.classList.contains('compact')) return;
     const dot = document.createElementNS(ns, 'circle');
     dot.setAttribute('r', '4');
     dot.style.fill = color;
@@ -147,6 +147,12 @@
     stage.classList.toggle('paused', paused);
   };
   window.floatball.onRoutes((msg) => {
+    const live = document.getElementById('live');
+    if (!msg.agents) {
+      live.textContent = msg.offline ? '路由重连中' : msg.stop ? '路由连接中' :
+        msg.active ? '路由 · ' + msg.active + ' 个请求中' : '路由 · 空闲';
+      live.classList.toggle('busy', msg.active > 0);
+    }
     if (msg.offline || msg.stop) {
       reset();
       status.textContent = msg.stop ? '' : '连接重试中';

@@ -23,12 +23,18 @@
         >magpie
       </div>
       <span class="grow"></span>
+      <span id="live">路由连接中</span>
       <div class="actions">
+        <button id="mode" title="切换到简约模式">简约</button>
         <button id="refresh" title="立即刷新"></button>
         <button id="open" title="打开 Magpie 主窗口"></button>
         <button id="close" title="收起"></button>
       </div>
     </header>
+    <div id="summary">
+      <div id="priorities"></div>
+      <div id="today"></div>
+    </div>
     <nav aria-label="面板内容">
       <button data-page="quota" class="on">额度</button>
       <button data-page="usage">用量</button>
@@ -54,7 +60,7 @@
       <span id="foot"></span><span class="grow"></span>
       <div class="pick" role="group" aria-label="选择主题">
         <button data-theme="0">湖光</button><button data-theme="1">极夜</button
-        ><button data-theme="2">云杏</button>
+        ><button data-theme="2">云杏</button><button data-theme="3">墨纱</button>
       </div>
     </footer>
     <script src="art.js"></script>

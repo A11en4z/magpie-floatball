@@ -20,5 +20,5 @@ contextBridge.exposeInMainWorld('floatball', {
   refresh: () => ipcRenderer.send('panel:refresh'),
   openMain: () => ipcRenderer.send('panel:main'),
   closePanel: () => ipcRenderer.send('panel:close'),
-  rendered: (height) => ipcRenderer.send('panel:rendered', height),
+  rendered: (height, compact) => ipcRenderer.send('panel:rendered', height, compact),
 });

@@ -12,7 +12,6 @@ body {
   --track: #bbcfe687;
   --edge: #ffffffb0;
   --line: #718ba82e;
-  --glass: linear-gradient(140deg, #ffffffcb, #e6f4ffc9 70%, #fbfdffd9);
   --tile: #ffffff83;
   --radius: 30px;
   --inner: 18px;
@@ -38,7 +37,6 @@ body[data-i='1'] {
   --track: #c1e2ff24;
   --edge: #acd8ff3d;
   --line: #9cbbce2f;
-  --glass: linear-gradient(126deg, #111e34ee, #0d162ad6 47%, #171d34ef);
   --tile: #94b6e210;
   --radius: 22px;
   --inner: 13px;
@@ -64,7 +62,6 @@ body[data-i='2'] {
   --track: #d7bc9e55;
   --edge: #fff7e7e0;
   --line: #99765739;
-  --glass: linear-gradient(140deg, #fffaf2f7, #fdf2e4ef);
   --tile: #fae7d7a1;
   --radius: 26px;
   --inner: 15px;
@@ -76,23 +73,70 @@ body[data-i='2'] {
   --stroke: 6px;
 }
 
+/* Only the tint and card surfaces fade. Text and indicators stay opaque. */
+body {
+  --tint: 0.15;
+  --glass: linear-gradient(
+    140deg,
+    rgb(var(--light) / calc(var(--tint) * 1.28)),
+    rgb(var(--middle) / calc(var(--tint) * 0.78)) 58%,
+    rgb(var(--base) / var(--tint))
+  );
+}
 body[data-i='0'] {
-  --glass: linear-gradient(135deg, #f5fcffbc, #d7ebff91 58%, #eaf6ffae);
-  --tile: #ffffff62;
-  --text: #314e6c;
-  --sub: #425b75;
-  --accent: #075bbf;
-  --edge: #ffffffe0;
+  --light: 248 253 255;
+  --middle: 157 207 255;
+  --base: 208 235 255;
+  --tile: rgb(255 255 255 / calc(var(--tint) * 0.66));
+  --text: #233e59;
+  --sub: #344f6b;
+  --accent: #0751ac;
+  --edge: #ffffff83;
 }
 body[data-i='1'] {
-  --glass: linear-gradient(146deg, #121f37b8, #0a14288c 58%, #161831a4);
-  --tile: #9fc5ff12;
-  --edge: #afd8ff40;
-  --sub: #b7c6de;
+  --light: 21 48 74;
+  --middle: 8 17 43;
+  --base: 20 22 53;
+  --tile: rgb(159 197 255 / calc(var(--tint) * 0.22));
+  --edge: #afd8ff38;
+  --text: #e2ecfb;
+  --sub: #d3def0;
 }
 body[data-i='2'] {
-  --glass: linear-gradient(145deg, #fffaf1b9, #ffebd290 62%, #ffecdfa4);
-  --tile: #fff6e75c;
-  --sub: #704d3d;
-  --edge: #fff7e3ad;
+  --light: 255 247 225;
+  --middle: 255 194 144;
+  --base: 255 222 188;
+  --tile: rgb(255 246 231 / calc(var(--tint) * 0.62));
+  --text: #543429;
+  --sub: #5b3a2b;
+  --edge: #fff7e382;
+}
+
+body[data-i='3'] {
+  --ink: #faf9f7;
+  --text: #eceae9;
+  --sub: #d1cdcd;
+  --accent: #faf6ee;
+  --bright: #a59f9b;
+  --aqua: #d1c6b8;
+  --good: #afe7c9;
+  --signal: #8adcb3;
+  --warn: #f4ca94;
+  --red: #ff988d;
+  --track: #ffffff29;
+  --edge: #ffffff29;
+  --line: #ffffff26;
+  --tile: #0c0b0c38;
+  --radius: 21px;
+  --inner: 13px;
+  --on: #ffffff19;
+  --back: #151416;
+  --glow: #ffffff26;
+  --accentInk: #141316;
+  --stroke: 4px;
+  --weave: repeating-linear-gradient(117deg, #ffffff08 0 0.6px, transparent 0.8px 3px),
+           repeating-linear-gradient(63deg, #00000012 0 0.7px, transparent 0.9px 3px);
+  --glass: var(--weave),
+    linear-gradient(123deg, transparent 3%, #fff4ee0e 17%, transparent 33%, #00000026 59%, #fff5e909 86%, transparent),
+    linear-gradient(144deg, rgb(6 6 7 / calc(var(--tint) + 0.22)), rgb(0 0 0 / calc(var(--tint) + 0.36)) 64%, rgb(8 7 9 / calc(var(--tint) + 0.24)));
 }

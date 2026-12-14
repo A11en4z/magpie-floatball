@@ -16,13 +16,9 @@ export default {
       let owner;
       try { owner = JSON.parse(fs.readFileSync(gateway, 'utf8')); } catch { return false; }
       if (owner.pid !== process.ppid) return false;
-      const exe = path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe');
-      if (!fs.existsSync(exe)) {
-        console.error('悬浮球缺少 Electron，请在项目目录运行 npm ci 和 npm run setup');
-        return true;
-      }
-      const child = spawn(exe, [root, '--magpie-owner=' + owner.pid], {
-        cwd: root, stdio: 'ignore', detached: true
+      // Resolve the runtime in a separate Node process so first-run downloads don't block Magpie.
+      const child = spawn('node', [path.join(root, 'plugin', 'launch.cjs'), String(owner.pid)], {
+        cwd: root, stdio: 'ignore', windowsHide: true, detached: true
       });
       child.on('error', e => console.error('悬浮球启动失败', e.message));
       child.unref();

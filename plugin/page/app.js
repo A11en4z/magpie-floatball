@@ -4,10 +4,13 @@ const fields = form.querySelector('fieldset');
 const statusText = form.querySelector('output');
 const controls = Array.from(form.querySelectorAll('input,select'));
 const opacity = document.getElementById('opacity');
+const panelTransparency = document.getElementById('panelTransparency');
 function displayOpacity() {
+  document.getElementById('panelPercent').textContent = panelTransparency.value + '%';
   document.getElementById('percent').textContent = opacity.value + '%';
 }
 opacity.addEventListener('input', displayOpacity);
+panelTransparency.addEventListener('input', displayOpacity);
 
 async function init() {
   await magpie.ready;

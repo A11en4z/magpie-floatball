@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Menu, ipcMain, screen } = require('electron');
+const { app, BaseWindow, BrowserWindow, Menu, ipcMain, screen, nativeTheme } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const magpie = require('./lib/magpie');
@@ -9,7 +9,7 @@ if (SELFTEST) app.setPath('userData', path.join(__dirname, 'AIWorkSpace', 'test-
 const nativeGlass =
   !SELFTEST && process.platform === 'win32' && Number(require('node:os').release().split('.')[2]) >= 22621;
 const themeFile = path.join(app.getPath('userData'), 'theme.json');
-const validTheme = (value) => [0, 1, 2].includes(value);
+const validTheme = (value) => [0, 1, 2, 3].includes(value);
 function loadTheme() {
   try {
     const { theme } = JSON.parse(fs.readFileSync(themeFile, 'utf8'));
@@ -18,6 +18,9 @@ function loadTheme() {
   return 0;
 }
 let theme = SELFTEST ? 0 : loadTheme();
+function syncGlassAppearance() {
+  if (nativeGlass) nativeTheme.themeSource = theme === 1 || theme === 3 ? 'dark' : 'light';
+}
 function selectTheme(id) {
   if (!validTheme(id)) return false;
   if (!SELFTEST) {
@@ -30,11 +33,12 @@ function selectTheme(id) {
     }
   }
   theme = id;
+  syncGlassAppearance();
   broadcast();
   return true;
 }
 
-const BALL_SIZE = 64;
+let ballSize = 64;
 const PANEL_W = 400;
 const PANEL_H = 720;
 const owner = Number(process.argv.find((a) => a.startsWith('--magpie-owner='))?.split('=')[1]);
@@ -42,6 +46,7 @@ const config = path.join(require('node:os').homedir(), '.config', 'magpie');
 let pollMs = 60000;
 let pollTimer;
 let opacity = 1;
+let panelTransparency = 85;
 
 function applyPluginSettings() {
   const { readSettings } = require('./lib/settings');
@@ -51,13 +56,20 @@ function applyPluginSettings() {
     app.quit();
     return false;
   }
-  if (Math.abs(ball.getSize()[0] - settings.size) > 2) {
-    resizeWindow(ball, settings.size, settings.size);
+  if (ballSize !== settings.size) {
+    ballSize = settings.size;
+    resizeWindow(ball, ballSize, ballSize);
+    broadcast();
     if (panel.isVisible()) placePanel();
   }
   if (settings.opacity !== opacity) {
     opacity = settings.opacity;
     ball.setOpacity(opacity);
+  }
+  if (settings.panelTransparency !== panelTransparency) {
+    panelTransparency = settings.panelTransparency;
+    syncBackdrop();
+    broadcast();
   }
   if (settings.pollMs !== pollMs) {
     pollMs = settings.pollMs;
@@ -82,6 +94,7 @@ const GROUPS_MS = 5 * 60 * 1000;
 let ball = null;
 let panel = null;
 let contentHeight = PANEL_H;
+let compact = false;
 let drag = null;
 
 const state = {
@@ -128,13 +141,13 @@ function createBall(offscreen) {
   const area = saved ? screen.getDisplayNearestPoint(saved).workArea : wa;
   const x = saved
     ? Math.max(area.x, Math.min(saved.x, area.x + area.width - 80))
-    : wa.x + wa.width - BALL_SIZE - 24;
+    : wa.x + wa.width - ballSize - 24;
   const y = saved
     ? Math.max(area.y, Math.min(saved.y, area.y + area.height - 80))
     : wa.y + Math.round(wa.height * 0.62);
   ball = new BrowserWindow({
-    width: BALL_SIZE,
-    height: BALL_SIZE,
+    width: ballSize,
+    height: ballSize,
     x,
     y,
     frame: false,
@@ -154,17 +167,38 @@ function createBall(offscreen) {
   });
 }
 
+// The native material sits behind the content so its opacity cannot fade labels or controls.
+let backdrop;
+function syncBackdrop() {
+  if (!backdrop || backdrop.isDestroyed() || !panel || panel.isDestroyed()) return;
+  backdrop.setBounds(panel.getBounds());
+  const amount = Math.max(0, (panelTransparency - 50) / 45);
+  backdrop.setOpacity(1 - 0.20 * amount);
+}
+function showBackdrop() {
+  if (!backdrop || backdrop.isDestroyed()) return;
+  syncBackdrop();
+  backdrop.showInactive();
+}
 function createPanel(offscreen) {
   const wa = screen.getPrimaryDisplay().workArea;
   const h = Math.min(PANEL_H, wa.height - 24);
+  if (nativeGlass) {
+    backdrop = new BaseWindow({
+      width: PANEL_W, height: h, show: false, frame: false, focusable: false, skipTaskbar: true,
+      alwaysOnTop: true, backgroundMaterial: 'acrylic', backgroundColor: '#00000000',
+    });
+    backdrop.setIgnoreMouseEvents(true);
+    backdrop.setAlwaysOnTop(true, 'screen-saver');
+  }
   panel = new BrowserWindow({
     width: PANEL_W,
     height: h,
-    backgroundMaterial: nativeGlass ? 'acrylic' : 'none',
+    parent: backdrop,
     x: wa.x + wa.width - PANEL_W - 24,
     y: wa.y + 24,
     frame: false,
-    transparent: !nativeGlass,
+    transparent: true,
     resizable: false,
     alwaysOnTop: true,
     skipTaskbar: true,
@@ -173,6 +207,9 @@ function createPanel(offscreen) {
     webPreferences: webPrefs(offscreen),
   });
   panel.setAlwaysOnTop(true, 'screen-saver');
+  panel.on('move', syncBackdrop);
+  panel.on('resize', syncBackdrop);
+  panel.on('hide', () => { if (backdrop && !backdrop.isDestroyed()) backdrop.hide(); });
   panel.on('show', syncRoutes);
   panel.on('hide', stopHoverWatch);
   panel.on('closed', stopHoverWatch);
@@ -189,6 +226,8 @@ function createPanel(offscreen) {
     }
   });
   panel.on('closed', () => {
+    if (backdrop && !backdrop.isDestroyed()) backdrop.destroy();
+    backdrop = null;
     panel = null;
   });
 }
@@ -199,26 +238,33 @@ function resizeWindow(win, width, height) {
   win.setResizable(false);
 }
 
+// Fractional DPI can round a window's reported bounds outward on every move.
+// Always use the configured size, never the rounded size of the previous frame.
+function moveBall(x, y) {
+  ball.setBounds({ x, y, width: ballSize, height: ballSize });
+}
+
 function placePanel() {
   if (!ball || !panel || ball.isDestroyed() || panel.isDestroyed()) return;
   const b = ball.getBounds();
   const wa = screen.getDisplayMatching(b).workArea;
-  {
-    const height = Math.min(PANEL_H, wa.height - 24, Math.max(160, contentHeight));
-    if (Math.abs(panel.getSize()[1] - height) > 3) resizeWindow(panel, PANEL_W, height);
-  }
-  const [pw, ph] = panel.getSize();
+  const pw = compact ? 320 : PANEL_W;
+  const ph = compact ? 180 : Math.min(PANEL_H, wa.height - 24, Math.max(160, contentHeight));
+  const [width, height] = panel.getSize();
+  if (Math.abs(width - pw) > 2 || Math.abs(height - ph) > 3) resizeWindow(panel, pw, ph);
   const centerX = b.x + b.width / 2;
   let x = centerX > wa.x + wa.width / 2 ? b.x - pw - 12 : b.x + b.width + 12;
   let y = b.y - 8;
   x = Math.max(wa.x, Math.min(x, wa.x + wa.width - pw));
   y = Math.max(wa.y, Math.min(y, wa.y + wa.height - ph));
-  panel.setPosition(Math.round(x), Math.round(y));
+  panel.setBounds({ x: Math.round(x), y: Math.round(y), width: pw, height: ph });
 }
 
 function snapshot() {
   return {
     theme,
+    ballSize,
+    panelTransparency,
     native: nativeGlass,
     addr: state.addr,
     quotas: state.quotas,
@@ -329,6 +375,7 @@ function watchHoverPanel() {
 async function showPanel(hover) {
   if (drag || !panel || panel.isDestroyed() || panel.isVisible()) return;
   placePanel();
+  showBackdrop();
   if (hover) {
     panel.showInactive();
     watchHoverPanel();
@@ -357,7 +404,7 @@ function showMenu() {
     { type: 'separator' },
     {
       label: '主题',
-      submenu: ['湖光', '极夜', '云杏'].map((label, id) => ({
+      submenu: ['湖光', '极夜', '云杏', '墨纱'].map((label, id) => ({
         label,
         type: 'radio',
         checked: id === theme,
@@ -405,9 +452,10 @@ function registerIpc() {
     syncRoutes();
   });
 
-  ipcMain.on('panel:rendered', (event, height) => {
+  ipcMain.on('panel:rendered', (event, height, mini) => {
     if (event.sender !== panel?.webContents || !Number.isFinite(height)) return;
-    contentHeight = Math.ceil(height);
+    compact = mini === true;
+    if (!compact) contentHeight = Math.ceil(height);
     if (panel.isVisible()) placePanel();
   });
   ipcMain.handle('snapshot:get', () => snapshot());
@@ -426,7 +474,7 @@ function registerIpc() {
     const dy = p.y - drag.cy;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
-    ball.setPosition(drag.x + dx, drag.y + dy);
+    moveBall(drag.x + dx, drag.y + dy);
     if (panel && !panel.isDestroyed() && panel.isVisible()) placePanel();
   });
 
@@ -551,12 +599,21 @@ async function runSelftest() {
       errors.push('面板高度不足 ' + page);
   }
 
-  for (const id of [1, 2, 0]) {
+  for (const id of [1, 2, 3, 0]) {
     await evaluate('document.querySelectorAll("[data-theme]")[' + id + '].click()');
     await delay(180);
     placePanel();
     await delay(150);
     const value = await evaluate('document.body.dataset.i');
+    if (id === 3) {
+      for (const page of ['usage','route','quota']) {
+        await evaluate(`document.querySelector('[data-page="${page}"]').click()`);
+        await delay(160);
+        placePanel();
+        await delay(180);
+        await shoot('ink-'+page,panel);
+      }
+    }
     const ballValue = await ball.webContents.executeJavaScript('document.body.dataset.i');
     if (+value !== id || +ballValue !== id) errors.push('主题同步失败 ' + id);
     if (
@@ -567,7 +624,64 @@ async function runSelftest() {
       errors.push('主题横向溢出 ' + id);
     await shoot('theme-' + id, panel);
     await shoot('orb-' + id, ball);
+    await evaluate("document.getElementById('mode').click()");
+    await delay(120);
+    placePanel();
+    await delay(180);
+    const [cw, ch] = panel.getSize();
+    if (!compact || Math.abs(cw - 320) > 2 || Math.abs(ch - 180) > 2 ||
+        await evaluate(`document.getElementById('summary').getBoundingClientRect().bottom > innerHeight ||
+          document.body.scrollWidth > innerWidth || document.querySelectorAll('.priority').length > 3`))
+      errors.push('简约面板布局异常 ' + id);
+    panel.webContents.send('routes:data', { start: [], active: 0 });
+    await delay(80);
+    if (await evaluate("document.getElementById('live').textContent !== '路由 · 空闲'"))
+      errors.push('简约路由状态异常 ' + id);
+    await shoot('compact-' + id, panel);
+    await evaluate("document.getElementById('mode').click()");
+    await delay(120);
+    placePanel();
+    await delay(160);
+    if (compact || Math.abs(panel.getSize()[0] - PANEL_W) > 2) errors.push('完整面板恢复失败 ' + id);
   }
+  const [originX, originY] = ball.getPosition();
+  const readDiameter = () => ball.webContents.executeJavaScript(
+    "document.getElementById('ball').getBoundingClientRect().width",
+  );
+  const originalSize = ballSize;
+  metrics.drag = {};
+  placePanel();
+  const initialPanelSize = panel.getSize();
+  metrics.panelDrift = 0;
+  for (const size of [48, 56, 64, 80]) {
+    ballSize = size;
+    resizeWindow(ball, size, size);
+    broadcast();
+    await delay(100);
+    const diameter = await readDiameter();
+    if (Math.abs(diameter - size * 0.91) > 0.1) errors.push('球体尺寸错误 ' + size);
+    let drift = 0;
+    let windowDrift = 0;
+    for (let step = 1; step <= 50; step++) {
+      moveBall(originX - 3 * step, originY - step);
+      placePanel();
+      panel.getSize().forEach((side, i) => {
+        metrics.panelDrift = Math.max(metrics.panelDrift, Math.abs(side - initialPanelSize[i]));
+      });
+      await delay(16);
+      for (const side of ball.getSize()) windowDrift = Math.max(windowDrift, Math.abs(side - size));
+      drift = Math.max(drift, Math.abs((await readDiameter()) - diameter));
+    }
+    metrics.drag[size] = { drift, windowDrift };
+    if (windowDrift > 2) errors.push('拖动时窗口尺寸异常 ' + size + ' / ' + windowDrift);
+    if (drift > 0.1) errors.push('拖动时球体直径变化 ' + size + ' / ' + drift);
+  }
+  if (metrics.panelDrift > 2) errors.push('拖动时面板尺寸异常 ' + metrics.panelDrift);
+  ballSize = originalSize;
+  resizeWindow(ball, ballSize, ballSize);
+  broadcast();
+  moveBall(originX, originY);
+  await delay(120);
   const outside = { x: -10000, y: -10000 };
   cursorPosition = () => outside;
   const click = { before: panel.isVisible(), after: false };
@@ -630,6 +744,8 @@ async function runSelftest() {
     ok: errors.length === 0,
     errors,
     theme,
+    ballSize,
+    panelTransparency,
     native: nativeGlass,
     addr: state.addr,
     quotas: state.quotas.length,
@@ -645,6 +761,7 @@ async function runSelftest() {
 }
 
 async function start() {
+  syncGlassAppearance();
   createBall(SELFTEST);
   createPanel(SELFTEST);
   registerIpc();
@@ -668,6 +785,7 @@ if (!SELFTEST && !app.requestSingleInstanceLock()) {
     if (args.some((a) => a.startsWith('--magpie-owner='))) return;
     if (panel && !panel.isDestroyed()) {
       placePanel();
+      showBackdrop();
       panel.show();
     }
   });

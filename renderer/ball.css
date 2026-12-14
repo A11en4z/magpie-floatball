@@ -15,8 +15,8 @@ body,
   place-items: center;
 }
 .ball {
-  width: 91vw;
-  height: 91vw;
+  width: calc(var(--ball-size, 64px) * 0.91);
+  height: calc(var(--ball-size, 64px) * 0.91);
   border-radius: 50%;
   position: relative;
   cursor: pointer;
@@ -74,15 +74,15 @@ body,
 }
 .label {
   font:
-    650 26vw/1 'Segoe UI',
+    650 calc(var(--ball-size, 64px) * 0.26)/1 'Segoe UI',
     sans-serif;
-  letter-spacing: -1.2vw;
+  letter-spacing: calc(var(--ball-size, 64px) * -0.012);
   z-index: 1;
   pointer-events: none;
 }
 .label sup {
-  font-size: 13vw;
-  margin-left: 1vw;
+  font-size: calc(var(--ball-size, 64px) * 0.13);
+  margin-left: calc(var(--ball-size, 64px) * 0.01);
   letter-spacing: 0;
 }
 [data-i='2'] .label {
@@ -96,3 +96,11 @@ body,
     transition: none;
   }
 }
+
+[data-i='3'] .ball {
+  background: var(--weave), linear-gradient(135deg,#454244 0%,#161518 35%,#070709 66%,#282628 90%);
+  box-shadow: inset 0 1px 2px #fff7,inset 0 -1px 2px #fff3,0 1px 3px #0009;
+}
+[data-i='3'] .ball:after { opacity:.2;transform:rotate(-30deg) }
+[data-i='3'] .ring {stroke-width:2.6;stroke:#f0eae2}
+[data-i='3'] .label {font-weight:550}

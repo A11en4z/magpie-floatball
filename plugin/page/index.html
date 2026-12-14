@@ -18,6 +18,7 @@ p,output {font-size:13px; line-height:1.7; opacity:.8}
     <fieldset disabled style="border:0;padding:0">
       <label>悬浮球大小<select id="size"><option value="48">48 像素</option><option value="56">56 像素</option><option value="64" selected>64 像素</option><option value="80">80 像素</option></select></label>
       <label>悬浮球不透明度 <span id="percent"></span><input type="range" min="40" max="100" step="1" value="100" id="opacity"></label>
+      <label>面板底色透明度 <span id="panelPercent"></span><input type="range" min="0" max="95" step="1" value="85" id="panelTransparency"></label>
       <label>额度刷新间隔<select id="seconds"><option value="30">30 秒</option><option value="60" selected>1 分钟</option><option value="120">2 分钟</option><option value="300">5 分钟</option></select></label>
       <button type="submit">保存设置</button>
       <output aria-live="polite">正在读取设置…</output>

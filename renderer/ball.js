@@ -28,6 +28,7 @@
   }
 
   function render(snap) {
+    document.body.style.setProperty('--ball-size', (snap.ballSize ?? 64) + 'px');
     document.body.dataset.i = String(snap.theme ?? 0);
     const w = worstWindow(snap.quotas);
     const v = w ? Math.max(0, Math.min(100, w.used)) : null;
