@@ -20,14 +20,14 @@ async function initPicker() {
     for (const box of document.querySelectorAll('input')) {
       const mini = box.name === 'summary';
       box.checked = (mini ? summary : rotation).has(box.value);
-      box.disabled = mini && !box.checked && summary.size >= 3;
+      box.disabled = mini && !box.checked && summary.size >= data.summaryLimit;
     }
     get('all').setAttribute('aria-pressed', all);
     get('auto').setAttribute('aria-pressed', auto);
     const error = !rotation.size ? '请至少选择一个悬浮球套餐' :
-      !auto && !summary.size ? '请选择简约套餐或自动前三' : '';
+      !auto && !summary.size ? '请选择简约套餐或自动前五' : '';
     get('status').textContent = error || (rotation.size === 1 && !all ? '固定显示' :
-      '轮播 ' + rotation.size + ' 个') + ' · ' + (auto ? '自动前三' : '简约 ' + summary.size + '/3');
+      '轮播 ' + rotation.size + ' 个') + ' · ' + (auto ? '自动前五' : '简约 ' + summary.size + '/' + data.summaryLimit);
     get('save').disabled = !!error;
   }
   for (const {key,name,number,plan,user} of data.items) {

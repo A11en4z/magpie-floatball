@@ -348,7 +348,7 @@
   applyMode();
 
   function measurePanel() {
-    if (compact) return api.rendered(180, true);
+    if (compact) return api.rendered(94 + $('priorities').offsetHeight, true);
     const height =
       document.querySelector('header').offsetHeight +
       document.querySelector('nav').offsetHeight +

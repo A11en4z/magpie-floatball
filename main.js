@@ -97,6 +97,7 @@ let ball = null;
 let panel = null;
 let contentHeight = PANEL_H;
 let compact = false;
+let compactHeight = 180;
 let drag = null;
 
 const state = {
@@ -276,7 +277,7 @@ function placePanel() {
   const b = ball.getBounds();
   const wa = screen.getDisplayMatching(b).workArea;
   const pw = compact ? 320 : PANEL_W;
-  const ph = compact ? 180 : Math.min(PANEL_H, wa.height - 24, Math.max(160, contentHeight));
+  const ph = compact ? compactHeight : Math.min(PANEL_H, wa.height - 24, Math.max(160, contentHeight));
   const [width, height] = panel.getSize();
   if (Math.abs(width - pw) > 2 || Math.abs(height - ph) > 3) resizeWindow(panel, pw, ph);
   const centerX = b.x + b.width / 2;
@@ -416,7 +417,7 @@ async function showPanel(hover) {
   broadcast();
 }
 
-const { plans, reading, rotationPlans, summaryRows } = require('./lib/display');
+const { SUMMARY_LIMIT, plans, reading, rotationPlans, summaryRows } = require('./lib/display');
 const displayFile = path.join(app.getPath('userData'), 'display.json');
 let prefs = {};
 if (!SELFTEST) {
@@ -547,7 +548,7 @@ function registerIpc() {
     if (event.sender !== picker?.webContents) return;
     return {
       theme, rotation: prefs.fixed ? [prefs.fixed] : prefs.rotation,
-      summary: prefs.summary, error: !!state.errors.quotas,
+      summaryLimit: SUMMARY_LIMIT, summary: prefs.summary, error: !!state.errors.quotas,
       items: plans(state.quotas).map(({key, name, number, indexInList}) => {
         const q = state.quotas[indexInList];
         const plan = ({prolite:'Pro Lite', plus:'Plus', pro:'Pro'})[q.plan] || q.plan;
@@ -560,7 +561,7 @@ function registerIpc() {
     const keys = new Set(plans(state.quotas).map(p => p.key));
     const valid = (arr, max) => arr === null || (Array.isArray(arr) && arr.length > 0 &&
       arr.length <= max && new Set(arr).size === arr.length && arr.every(key => keys.has(key)));
-    if (!valid(rotation, keys.size) || !valid(summary, 3)) return false;
+    if (!valid(rotation, keys.size) || !valid(summary, SUMMARY_LIMIT)) return false;
     return configure({fixed: rotation?.length === 1 ? rotation[0] : null,
       rotation: rotation?.length > 1 ? rotation : null, summary});
   });
@@ -580,7 +581,8 @@ function registerIpc() {
       panel.setParentWindow(compact ? null : backdrop);
       if (compact) backdrop.hide();
     }
-    if (!compact) contentHeight = Math.ceil(height);
+    if (compact) compactHeight = Math.ceil(height);
+    else contentHeight = Math.ceil(height);
     if (panel.isVisible()) {
       placePanel();
       if (changed && !compact) showBackdrop();
@@ -698,7 +700,7 @@ async function runSelftest() {
 async function checkSelections({evaluate, shoot, delay, errors}) {
   const saved = {quotas:state.quotas, error:state.errors.quotas, prefs, cursor};
   state.errors.quotas = '';
-  state.quotas = ['ChatGPT','ChatGPT','MiniMax','OpenCode Go'].map((name,i) => ({
+  state.quotas = ['ChatGPT','ChatGPT','MiniMax','OpenCode Go','Cursor','Devin'].map((name,i) => ({
     name, provider:name, user:'account-' + (i + 1), plan:i === 0 ? 'plus' : 'pro',
     windows:[{name:'7 days', used:20+i*10, remaining:80-i*10}],
   }));
@@ -714,14 +716,16 @@ async function checkSelections({evaluate, shoot, delay, errors}) {
   const valid = await edit(`(() => {
     const r = document.querySelectorAll('[name=rotation]');
     const s = document.querySelectorAll('[name=summary]');
-    if (r.length !== 4 || !r[0].checked) return false;
+    if (r.length !== 6 || !r[0].checked) return false;
     r[2].click();
-    s[1].click(); s[3].click(); s[0].click();
-    const limited = s[2].disabled;
-    s[0].click();
-    return limited && !s[2].disabled;
+    for (let i = 1; i <= 5; i++) s[i].click();
+    const limited = s[0].disabled;
+    s[5].click();
+    const unlocked = !s[0].disabled;
+    s[5].click();
+    return limited && unlocked;
   })()`);
-  if (!valid) errors.push('套餐多选或最多三项校验失败');
+  if (!valid) errors.push('套餐多选或最多五项校验失败');
   await delay(120);
   await shoot('picker', picker);
   await edit("document.getElementById('save').click()");
@@ -731,7 +735,7 @@ async function checkSelections({evaluate, shoot, delay, errors}) {
   await openPlanPicker();
   await delay(250);
   const restored = await edit(`Array.from(document.querySelectorAll('input'), el => Number(el.checked)).join('')`);
-  if (restored !== '10011001') errors.push('重新打开套餐选择时勾选状态错误');
+  if (restored !== '100111010101') errors.push('重新打开套餐选择时勾选状态错误');
   await shoot('picker-dark', picker);
   picker.destroy();
   selectTheme(0);
@@ -744,9 +748,23 @@ async function checkSelections({evaluate, shoot, delay, errors}) {
   await delay(120);
   const rows = await evaluate(`Array.from(document.querySelectorAll('.priority'), r =>
     [r.querySelector('b').textContent,r.querySelector('strong').textContent,r.querySelector('i').style.width])`);
-  if (JSON.stringify(rows) !== JSON.stringify([['ChatGPT 2','剩余 70%','70%'],['OpenCode Go','剩余 50%','50%']]))
+  const expected = ['ChatGPT 2','MiniMax','OpenCode Go','Cursor','Devin'].map((name, i) =>
+    [name, '剩余 ' + (70-i*10) + '%', (70-i*10) + '%']);
+  if (JSON.stringify(rows) !== JSON.stringify(expected))
     errors.push('简约卡片自选套餐或剩余额度错误');
+  if (Math.abs(panel.getSize()[1] - 236) > 2 ||
+      await evaluate("document.querySelector('#today').getBoundingClientRect().bottom > innerHeight"))
+    errors.push('五行简约卡片高度异常');
   await shoot('custom-summary',panel);
+  for (const count of [4, 3, 2, 1]) {
+    configure({summary:list.slice(1, count + 1).map(p => p.key)});
+    await delay(120);
+    placePanel();
+    await delay(100);
+    if (Math.abs(panel.getSize()[1] - (count === 4 ? 208 : 180)) > 2 ||
+        await evaluate("document.querySelectorAll('.priority').length") !== count)
+      errors.push('简约卡片行数或高度异常 ' + count);
+  }
   configure({remaining:false});
   await delay(150);
   if (await evaluate("document.querySelector('.priority strong')?.textContent") !== '已用 30%')
@@ -858,9 +876,9 @@ async function checkOffscreenLayout({evaluate, shoot, delay, errors}) {
     placePanel();
     await delay(180);
     const [cw, ch] = panel.getSize();
-    if (!compact || Math.abs(cw - 320) > 2 || Math.abs(ch - 180) > 2 ||
+    if (!compact || Math.abs(cw - 320) > 2 || Math.abs(ch - compactHeight) > 2 ||
         await evaluate(`document.getElementById('summary').getBoundingClientRect().bottom > innerHeight ||
-          document.body.scrollWidth > innerWidth || document.querySelectorAll('.priority').length > 3`))
+          document.body.scrollWidth > innerWidth || document.querySelectorAll('.priority').length > 5`))
       errors.push('简约面板布局异常 ' + id);
     panel.webContents.send('routes:data', { start: [], active: 0 });
     await delay(80);

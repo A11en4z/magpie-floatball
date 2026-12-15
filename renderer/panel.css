@@ -388,6 +388,8 @@ html:has(.panel.compact) { background-image: linear-gradient(transparent, transp
   font-size: 12px;
   border-block: 1px solid var(--line);
 }
+#priorities:has(.priority:nth-child(4)) { height: 114px; }
+#priorities:has(.priority:nth-child(5)) { height: 142px; }
 .priority {
   display: grid;
   grid-template-columns: 16px 81px 31px 1fr 59px 53px;
