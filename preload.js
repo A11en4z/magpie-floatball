@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('floatball', {
   setTheme: (id) => ipcRenderer.invoke('theme:set', id),
   watchRoutes: (on) => ipcRenderer.send('routes:watch', on),
-  onPanelCursor: (cb) => ipcRenderer.on('panel:cursor', (_, point) => cb(point)),
+  onPanelCursor: (cb) => ipcRenderer.on('panel:cursor', (_, point, tracking) => cb(point, tracking)),
   onRoutes: (cb) => ipcRenderer.on('routes:data', (_, data) => cb(data)),
   getSnapshot: () => ipcRenderer.invoke('snapshot:get'),
   onSnapshot: (cb) => {

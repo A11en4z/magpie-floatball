@@ -146,12 +146,17 @@
     card.classList.add('tilting');
     card.style.transform = `perspective(800px) translateZ(-${depth}px) rotateX(${rx}deg) rotateY(${ry}deg)`;
   }
-  api.onPanelCursor(updateTilt);
-  window.addEventListener('pointermove', event => {
-    if (event.pointerType !== 'touch') updateTilt({x:event.clientX, y:event.clientY});
+  // Only one coordinate source may drive a visible panel, including its transparent corners.
+  let trackingWindow = false;
+  api.onPanelCursor((point, tracking) => {
+    trackingWindow = tracking;
+    updateTilt(point);
   });
-  document.documentElement.addEventListener('pointerleave', () => updateTilt(null));
-  window.addEventListener('pointercancel', () => updateTilt(null));
+  window.addEventListener('pointermove', event => {
+    if (!trackingWindow && event.pointerType !== 'touch') updateTilt({x:event.clientX, y:event.clientY});
+  });
+  document.documentElement.addEventListener('pointerleave', () => { if (!trackingWindow) updateTilt(null); });
+  window.addEventListener('pointercancel', () => { if (!trackingWindow) updateTilt(null); });
   body.addEventListener('scroll', () => updateTilt(cursor));
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) updateTilt(null);

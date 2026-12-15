@@ -172,13 +172,13 @@ function createBall(offscreen) {
 // The native material sits behind the content so its opacity cannot fade labels or controls.
 let backdrop;
 function syncBackdrop() {
-  if (!backdrop || backdrop.isDestroyed() || !panel || panel.isDestroyed()) return;
+  if (compact || !backdrop || backdrop.isDestroyed() || !panel || panel.isDestroyed()) return;
   backdrop.setBounds(panel.getBounds());
   const amount = Math.max(0, (panelTransparency - 50) / 45);
   backdrop.setOpacity(1 - 0.20 * amount);
 }
 function showBackdrop() {
-  if (!backdrop || backdrop.isDestroyed()) return;
+  if (compact || !backdrop || backdrop.isDestroyed()) return;
   syncBackdrop();
   backdrop.showInactive();
 }
@@ -222,6 +222,7 @@ function createPanel(offscreen) {
   panel.on('show', () => {
     stopCursorTracking();
     let last = null;
+    panel.webContents.send('panel:cursor', null, true);
     cursorTimer = setInterval(() => {
       const point = cursorPosition();
       const { x, y, width, height } = panel.getContentBounds();
@@ -229,12 +230,12 @@ function createPanel(offscreen) {
       const inside = dx >= 0 && dy >= 0 && dx < width && dy < height;
       if (inside ? last?.x === dx && last?.y === dy : !last) return;
       last = inside ? { x: dx, y: dy } : null;
-      panel.webContents.send('panel:cursor', last);
+      panel.webContents.send('panel:cursor', last, true);
     }, 25);
   });
   panel.on('hide', () => {
     stopCursorTracking();
-    if (!panel.webContents.isDestroyed()) panel.webContents.send('panel:cursor', null);
+    if (!panel.webContents.isDestroyed()) panel.webContents.send('panel:cursor', null, false);
   });
   panel.on('closed', stopCursorTracking);
   panel.on('hide', stopHoverWatch);
@@ -525,9 +526,18 @@ function registerIpc() {
 
   ipcMain.on('panel:rendered', (event, height, mini) => {
     if (event.sender !== panel?.webContents || !Number.isFinite(height)) return;
+    const changed = compact !== (mini === true);
     compact = mini === true;
+    // A native acrylic window cannot rotate with the compact card.
+    if (changed && backdrop && !backdrop.isDestroyed()) {
+      panel.setParentWindow(compact ? null : backdrop);
+      if (compact) backdrop.hide();
+    }
     if (!compact) contentHeight = Math.ceil(height);
-    if (panel.isVisible()) placePanel();
+    if (panel.isVisible()) {
+      placePanel();
+      if (changed && !compact) showBackdrop();
+    }
   });
   ipcMain.handle('snapshot:get', () => snapshot());
 
@@ -844,12 +854,23 @@ async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, 
       const [x, y, depth] = await matrix();
       if (Math.abs(x) < .03 || Math.abs(y) < .03 || depth >= 0) errors.push(name + ' 双轴倾斜失败');
       await shoot(name, panel);
+      if (mini) {
+        if (backdrop?.isVisible()) errors.push(name + ' 磨砂窗口仍可见');
+        const image = await panel.webContents.capturePage();
+        const {width, height} = image.getSize();
+        const pixels = image.toBitmap();
+        const alpha = (x, y) => pixels[(y * width + x) * 4 + 3];
+        const mid = Math.floor(height / 2);
+        if (alpha(1, mid) !== 0 || alpha(0, 0) !== 0 || !alpha(Math.floor(width / 2), mid))
+          errors.push(name + ' 卡片外部透明度异常');
+      }
       cursorPosition = () => center(ball);
       await delay(500);
       if ((await matrix()).some(v => Math.abs(v) > .001)) errors.push(name + ' 未回正');
     }
     await evaluate("document.getElementById('mode').click()");
     await delay(250);
+    if (backdrop && !backdrop.isVisible()) errors.push(opening + ' 完整面板磨砂未恢复');
     cursorPosition = restoreCursor;
   }
   const click = { before: panel.isVisible(), after: false };
@@ -897,6 +918,8 @@ async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, 
   cursorPosition = () => center(panel);
   await delay(450);
   if (!panel.isVisible()) errors.push('从悬浮球进入面板时误收起');
+  selectTheme(1);
+  await delay(150);
   await verifyPanelTilt('hover');
   cursorPosition = () => outside;
   await delay(150);
