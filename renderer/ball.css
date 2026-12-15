@@ -127,7 +127,7 @@ body,
   box-shadow: inset 0 0 0 1px var(--line), 0 1px 3px #0006;
 }
 [data-i='1'] #identity b {
-  color: var(--back);
-  background: var(--accent);
-  box-shadow: 0 0 0 1px var(--back);
+  color: #fff;
+  background: #087531;
+  box-shadow: 0 0 0 1px #fff;
 }

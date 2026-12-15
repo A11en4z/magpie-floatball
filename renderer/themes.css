@@ -20,9 +20,9 @@ body {
   --stroke: 6px;
 }
 body[data-i='1'] {
-  --ink: #b8ffca;
-  --text: #a4ecb6;
-  --sub: #96cea3;
+  --ink: #ffffff;
+  --text: #e5ebf3;
+  --sub: #dae1eb;
   --accent: #1eff5a;
   --bright: #11bb40;
   --aqua: #8afba6;
@@ -30,13 +30,13 @@ body[data-i='1'] {
   --signal: #1eff5a;
   --red: #ff776d;
   --warn: #ffb284;
-  --track: #b8ffca26;
-  --line: #b8ffca30;
-  --shadow: 0 22px 60px -10px #04080599, inset 0 1px 1px #b8ffca18;
-  --on: #1eff5a24;
-  --wall: #b8ffca;
+  --track: #ffffff26;
+  --line: #ffffff30;
+  --shadow: 0 22px 60px -10px #04080599, inset 0 1px 1px #ffffff18;
+  --on: #ffffff20;
+  --wall: #ffffff;
   --back: #040805;
-  --glow: #1eff5a21;
+  --glow: #ffffff21;
   --accentInk: #040805;
   --stroke: 5px;
 }
