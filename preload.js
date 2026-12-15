@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld('floatball', {
   onAccountDropdown: cb => ipcRenderer.on('accounts:dropdown', (_, open) => cb(open)),
   getCodexAccounts: () => ipcRenderer.invoke('accounts:list'),
   onCodexRestarting: cb => ipcRenderer.on('accounts:restarting', () => cb()),
-  switchCodex: user => ipcRenderer.invoke('accounts:switch', user),
+  switchCodex: (user, restart) => ipcRenderer.invoke('accounts:switch', user, restart),
   openMain: () => ipcRenderer.send('panel:main'),
   closePanel: () => ipcRenderer.send('panel:close'),
   rendered: (height, compact) => ipcRenderer.send('panel:rendered', height, compact),

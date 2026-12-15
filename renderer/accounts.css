@@ -30,9 +30,16 @@
   font-size: 12px;
   border-radius: 8px;
 }
-.account-option:disabled { cursor: default; color: var(--sub); }
-.account-option:disabled:hover { filter: none; }
-.account-option:enabled:hover, .account-option:focus-visible { background: var(--track); }
+.account-option button {
+  min-width: 40px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.account-option button + button { margin-left: 5px; }
+.account-option button:hover { background: var(--track); border-color: var(--accent); }
 .account-option[aria-current=true] { color: var(--ink); background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .account-option > span:first-child { min-width: 0; }
 .account-option strong, .account-option small {
@@ -43,7 +50,7 @@
 }
 .account-option strong { font-weight: 600; }
 .account-option small { font-size: 11px; color: var(--sub); }
-.account-option > span:last-child { flex: none; font-size: 11px; }
+.account-option > span:last-child { flex: none; font-size: 11px; color: var(--sub); }
 .account-option[aria-current=true] > span:last-child { color: var(--good); }
 #account-status { padding: 4px 9px; color: var(--text); font-size: 11px; }
 #account-status.error { color: var(--warn); }

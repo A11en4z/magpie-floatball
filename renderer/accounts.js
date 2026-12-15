@@ -20,39 +20,49 @@ function setupAccountDropdown(resetTilt) {
   function render(accounts) {
     list.replaceChildren();
     for (const account of accounts) {
-      const row = document.createElement('button');
+      const row = document.createElement('div');
       row.className = 'account-option';
-      row.disabled = account.active || !account.enabled;
+      row.setAttribute('role', 'group');
       row.setAttribute('aria-current', String(account.active));
       const info = document.createElement('span');
       const email = document.createElement('strong');
       email.textContent = account.user;
-      row.title = account.active || !account.enabled ? account.user :
-        account.user + ' · 切换成功后自动重启 Codex';
+      info.title = account.user;
       const plan = document.createElement('small');
       plan.textContent = 'ChatGPT ' + ({prolite:'Pro Lite', plus:'Plus', pro:'Pro'}[account.plan] || account.plan);
       info.append(email, plan);
       const action = document.createElement('span');
-      action.textContent = account.active ? '✓ 当前登录' : account.enabled ? '切换并重启' : '不可用';
+      if (account.active || !account.enabled) {
+        action.textContent = account.active ? '✓ 当前登录' : '不可用';
+      } else {
+        for (const restart of [false, true]) {
+          const button = document.createElement('button');
+          button.textContent = restart ? '重启' : '切换';
+          button.title = restart ? '切换到 ' + account.user + ' 并自动重启 Codex' : '仅切换到 ' + account.user;
+          button.setAttribute('aria-label', button.title);
+          button.onclick = () => load(account.user, restart);
+          action.append(button);
+        }
+      }
       row.append(info, action);
-      row.onclick = () => load(account.user);
       list.append(row);
     }
   }
-  async function load(user) {
+  async function load(user, restart) {
     if (pending) return;
+    clearTimeout(timer);
     pending = true;
     switching = !!user;
     list.inert = true;
     feedback(user ? '正在切换登录…' : '正在读取账号…');
     try {
-      const result = user ? await api.switchCodex(user) : await api.getCodexAccounts();
+      const result = user ? await api.switchCodex(user, restart) : await api.getCodexAccounts();
       if (result.accounts) render(result.accounts);
       updated = result.error ? 0 : Date.now();
       if (result.error) feedback(result.error, true);
       else if (!result.accounts.length) feedback('请先在 Magpie 中添加 ChatGPT 账号。');
       else if (user) {
-        feedback(result.restarted ? '已切换，Codex 已重启' : '已是当前账号');
+        feedback(result.restarted ? '已切换，Codex 已重启' : result.changed ? '账号已切换' : '已是当前账号');
         timer = setTimeout(close, 950);
       } else feedback();
     } catch {

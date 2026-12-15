@@ -288,7 +288,7 @@ let tucked = false;
 let dockTimer;
 let awaySince = 0;
 let menuOpen = false;
-let pinPending = false;
+let dockPanelPending = false;
 let restoreOpen = false;
 let releasePoint = null;
 
@@ -297,7 +297,7 @@ function undockBall() {
   clearInterval(dockTimer);
   dock = null;
   releasePoint = null;
-  pinPending = false;
+  dockPanelPending = false;
   tuck(false);
   stopHoverWatch();
   if (!restoreOpen && panel?.isVisible()) panel.hide();
@@ -347,7 +347,7 @@ function settleBall(side) {
     restoreOpen = panel.isVisible() && !hoverWatch;
     stopHoverWatch();
     releasePoint = cursorPosition();
-    pinPending = true;
+    dockPanelPending = true;
     broadcast();
   }
   if (dock) {
@@ -485,7 +485,7 @@ function watchHoverPanel() {
   // Both native windows use screen coordinates. Allow time to cross the gap between them.
   hoverWatch = setInterval(() => {
     const point = cursorPosition();
-    if (drag || containsPoint(ball, point) || containsPoint(panel, point)) {
+    if (drag || (!tucked && containsPoint(ball, point)) || containsPoint(panel, point)) {
       leftAt = null;
       return;
     }
@@ -502,7 +502,7 @@ async function showPanel(hover) {
   showBackdrop();
   if (hover) {
     panel.showInactive();
-    if (!dock) watchHoverPanel();
+    if (!dock || compact) watchHoverPanel();
   } else {
     panel.show();
   }
@@ -663,12 +663,12 @@ function registerIpc() {
     try { return {theme, accounts:await accounts.list()}; }
     catch { return {theme, error:'读取失败，请检查 Magpie 是否运行。'}; }
   });
-  ipcMain.handle('accounts:switch', async (event, user) => {
+  ipcMain.handle('accounts:switch', async (event, user, restart) => {
     if (event.sender !== panel?.webContents || typeof user !== 'string') return;
-    const result = await accounts.select(user, async () => {
+    const result = await accounts.select(user, restart === true ? async () => {
       if (!event.sender.isDestroyed()) event.sender.send('accounts:restarting');
       if (!SELFTEST) await require('./lib/restart-desktop').restartDesktop();
-    });
+    } : undefined);
     if (result.changed && !SELFTEST) refreshQuotas().then(broadcast);
     return result;
   });
@@ -713,10 +713,11 @@ function registerIpc() {
     }
     if (compact) compactHeight = Math.ceil(height);
     else contentHeight = Math.ceil(height);
-    if (pinPending && compact && dock) {
-      pinPending = false;
+    if (dockPanelPending && compact && dock) {
+      dockPanelPending = false;
       placePanel();
       if (!panel.isVisible()) panel.showInactive();
+      watchHoverPanel();
       if (!SELFTEST) refreshForPanel().then(broadcast);
     } else if (panel.isVisible()) {
       placePanel();
@@ -848,11 +849,15 @@ async function checkControls({evaluate, shoot, delay, errors}) {
   })()`);
   if (!await fits() || BrowserWindow.getAllWindows().length !== count) errors.push('简约面板账号下拉异常');
   await shoot('accounts', panel);
-  await evaluate("document.querySelector('.account-option:not(:disabled)')?.click()");
+  await evaluate("document.querySelector('.account-option button:first-child')?.click()");
   await delay(250);
   if (!await evaluate("!!document.querySelector('.account-option:last-child[aria-current=true]')"))
     errors.push('模拟切换登录失败');
-  if (!await evaluate("document.getElementById('account-status').textContent.includes('已重启')"))
+  if (!await evaluate("document.getElementById('account-status').textContent === '账号已切换'"))
+    errors.push('仅切换账号提示异常');
+  await evaluate("document.querySelector('.account-option button:last-child')?.click()");
+  await delay(250);
+  if (!await evaluate("!!document.querySelector('.account-option:first-child[aria-current=true]') && document.getElementById('account-status').textContent.includes('已重启')"))
     errors.push('模拟重启提示异常');
   await shoot('switched', panel);
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))");
@@ -1185,10 +1190,11 @@ async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, 
       else await evaluate("document.getElementById('codex').click()");
       await delay(350);
       if (!await evaluate(`(() => {
-        const row = document.querySelector('.account-option:enabled');
-        if (!row) return false;
-        const r = row.getBoundingClientRect();
-        return document.elementFromPoint(r.left + 10, r.top + 12)?.closest('.account-option') === row;
+        const buttons = [...document.querySelectorAll('.account-option button')];
+        return buttons.length === 2 && buttons.every(button => {
+          const r = button.getBoundingClientRect();
+          return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === button;
+        });
       })()`)) errors.push(name + ' 账号下拉无法点选');
       await shoot('dropdown-' + name, panel);
       await evaluate("document.getElementById('codex').click()");
@@ -1266,17 +1272,23 @@ async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, 
     cursorPosition = () => ({ x: right ? edge - 12 : edge + 12, y: area.y + 65 });
     moveBall(right ? edge - ballSize - 5 : edge + 5, area.y + 40);
     settleBall();
-    await delay(700);
+    await delay(200);
+    if (!compact || !panel.isVisible() || !hoverWatch) errors.push('贴边未自动展开简约卡片 ' + side);
+    cursorPosition = () => outside;
+    await delay(650);
     const shift = () => ball.webContents.executeJavaScript(
       "new DOMMatrix(getComputedStyle(document.getElementById('ball')).transform).m41");
     if (dock !== side || !tucked || Math.abs(await shift() - (right ? 1 : -1) * (ballSize - PEEK)) > 1)
       errors.push('dock collapse ' + side);
-    if (!compact || !panel.isVisible() || hoverWatch) errors.push('贴边时未自动常驻简约卡片 ' + side);
+    if (panel.isVisible() || hoverWatch) errors.push('首次贴边后移开鼠标未收起简约卡片 ' + side);
     await shoot('tucked-' + side, ball);
     cursorPosition = () => ({x: right ? edge - 2 : edge + 2, y: area.y + 65});
     await delay(300);
     if (tucked || Math.abs(await shift()) > 1) errors.push('dock reveal ' + side);
     await shoot('revealed-' + side, ball);
+    await pointer('mouseenter');
+    await delay(1200);
+    await pointer('mouseleave');
     const card = panel.getBounds();
     if (Math.abs(card.x + (right ? card.width : 0) - edge) > 2 || card.y < ball.getBounds().y + ballSize)
       errors.push('dock card ' + side);
@@ -1286,11 +1298,26 @@ async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, 
       errors.push('球体收起时卡片未保持贴边 ' + side);
     cursorPosition = () => outside;
     await delay(500);
-    if (!panel.isVisible() || !tucked) errors.push('鼠标移开后贴边卡片未常驻 ' + side);
+    if (panel.isVisible() || !tucked || hoverWatch) errors.push('离开贴边卡片后未自动收起 ' + side);
     moveBall(ball.getBounds().x, area.y + area.height - ballSize - 10);
     placePanel();
     const above = panel.getBounds();
     if (above.y + above.height > ball.getBounds().y) errors.push('屏幕底部卡片遮挡悬浮球 ' + side);
+    cursorPosition = () => ({x: right ? edge - 2 : edge + 2, y: ball.getBounds().y + ballSize / 2});
+    await delay(300);
+    await pointer('mouseenter');
+    await delay(1200);
+    if (!compact || !panel.isVisible() || !hoverWatch) errors.push('贴边悬停未打开简约卡片 ' + side);
+    await pointer('mouseleave');
+    cursorPosition = () => outside;
+    await delay(150);
+    if (!panel.isVisible()) errors.push('贴边悬停卡片过早收起 ' + side);
+    cursorPosition = () => center(panel);
+    await delay(500);
+    if (!panel.isVisible()) errors.push('移入贴边简约卡片时误收起 ' + side);
+    cursorPosition = () => outside;
+    await delay(450);
+    if (panel.isVisible() || hoverWatch) errors.push('贴边悬停卡片未自动收起 ' + side);
     undockBall();
     moveBall(area.x + 100, area.y + 100);
     settleBall();
