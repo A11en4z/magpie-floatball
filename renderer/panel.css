@@ -354,7 +354,7 @@ footer {
 [data-i='0'] .bar.hot b {
   color: #ab3c00;
 }
-#summary, #live, .compact :is(nav, .view, footer, #open, #refresh) { display: none; }
+#summary, #live, .compact :is(nav, .view, footer, #open) { display: none; }
 .actions #mode {
   width: 44px;
   height: 24px;
@@ -367,9 +367,26 @@ footer {
 /* Keep the glass background on the rotating body instead of the document canvas. */
 html:has(.panel.compact) { background-image: linear-gradient(transparent, transparent); }
 .panel.compact { padding: 0 13px; border-radius: 16px; }
-.compact header { height: 38px; gap: 9px; }
-.compact .brand { font-size: 16px; gap: 5px; }
-.compact .brand svg { width: 19px; height: 19px; }
+.compact header { height: 38px; gap: 5px; }
+#codex {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 650;
+}
+#codex:hover { background: var(--track); }
+.compact #codex { font-size: 13px; padding: 4px 2px; }
+.compact .actions { gap: 2px; }
+.compact .actions button:not(#mode) { width: 26px; height: 26px; }
+.compact #live { white-space: nowrap; overflow: hidden; min-width: 0; }
+#refresh:disabled { color: var(--accent); }
+#refresh:disabled svg { animation: quota-spin .8s linear infinite; }
+#refresh[data-result="ok"] { color: var(--good); }
+#refresh[data-result="partial"], #refresh[data-result="error"] { color: var(--warn); }
+@keyframes quota-spin { to { transform: rotate(360deg); } }
 .compact #live { display: flex; align-items: center; gap: 5px; font-size: 11px; }
 #live::before {
   content: '';

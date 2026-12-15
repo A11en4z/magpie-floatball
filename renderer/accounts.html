@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'">
+  <title>Codex 账号</title>
+  <link rel="stylesheet" href="themes.css">
+  <link rel="stylesheet" href="picker.css">
+  <link rel="stylesheet" href="accounts.css">
+</head>
+<body data-i="0">
+  <header>
+    <h1>切换 Codex 登录账号</h1>
+    <p>选择 Magpie 已登录的 ChatGPT 账号。切换后保留现有路由设置。</p>
+  </header>
+  <main id="accounts" aria-label="Codex 账号"></main>
+  <footer>
+    <span id="status" role="status">正在读取账号…</span>
+    <button id="reload">刷新列表</button>
+    <button id="close">关闭</button>
+  </footer>
+  <script src="accounts.js"></script>
+</body>
+</html>

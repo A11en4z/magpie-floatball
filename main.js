@@ -3,6 +3,7 @@ const { app, BaseWindow, BrowserWindow, Menu, ipcMain, screen, nativeTheme } = r
 const fs = require('node:fs');
 const path = require('node:path');
 const magpie = require('./lib/magpie');
+const {codexAccounts, refreshProviders, mergeReadings} = require('./lib/controls');
 
 const SELFTEST = process.argv.includes('--selftest');
 const nativePanelTest = SELFTEST && process.argv.includes('--native-panel');
@@ -318,7 +319,8 @@ const errText = (e) => String((e && e.message) || e || '未知错误').slice(0, 
 
 async function refreshQuotas() {
   try {
-    state.quotas = await magpie.fetchQuotas();
+    const gateway = await magpie.fetchQuotas();
+    state.quotas = mergeReadings(gateway, state.quotas);
     state.errors.quotas = '';
   } catch (e) {
     state.errors.quotas = errText(e);
@@ -467,6 +469,7 @@ function displayMenu() {
     {label:active.title.replaceAll('&','&&'), enabled:false},
     {label:'额度显示', submenu:[false,true].map(remaining =>
       radio(remaining ? '剩余' : '已用', !!prefs.remaining === remaining, () => configure({remaining})))},
+    {label:'切换 Codex 登录账号…', click: openAccounts},
     {label:'套餐多选（轮播 / 简约卡片）…', click: openPlanPicker},
     {label:'快速切换套餐', submenu:[
       ...(prefs.rotation ? [radio('自选轮播', true, openPlanPicker)] : []),
@@ -491,9 +494,7 @@ function showMenu() {
     },
     {
       label: '立即刷新',
-      click: () => {
-        refreshAll().then(broadcast);
-      },
+      click: () => refreshFromMenu(false),
     },
     { type: 'separator' },
     {
@@ -541,7 +542,60 @@ function openPlanPicker() {
   return picker.loadFile(path.join(__dirname, 'renderer', 'picker.html'));
 }
 
+let accountsWindow;
+let refreshTask;
+function refreshFromMenu(onlyQuotas) {
+  if (refreshTask) return refreshTask;
+  refreshTask = (async () => {
+    if (!state.quotas.length) await refreshQuotas();
+    const {failed, cards} = await refreshProviders(state.quotas);
+    if (onlyQuotas) await refreshQuotas();
+    else await refreshAll();
+    state.quotas = mergeReadings(state.quotas, cards);
+    broadcast();
+    if (state.errors.quotas || !state.quotas.length) return 'error';
+    return failed || state.quotas.some(q => q.error) ? 'partial' : 'ok';
+  })().catch(() => 'error').finally(() => { refreshTask = null; });
+  return refreshTask;
+}
+
+function openAccounts() {
+  if (accountsWindow && !accountsWindow.isDestroyed()) {
+    accountsWindow.show();
+    accountsWindow.focus();
+    return;
+  }
+  const area = screen.getDisplayMatching(ball.getBounds()).workArea;
+  const width = Math.min(444, area.width), height = Math.min(326, area.height);
+  accountsWindow = new BrowserWindow({
+    width, height, useContentSize:true, minWidth:360, minHeight:270,
+    x:Math.round(area.x + (area.width - width) / 2),
+    y:Math.round(area.y + (area.height - height) * .38),
+    alwaysOnTop:true, show:false, backgroundColor:theme ? '#040805' : '#f7f8fb',
+    webPreferences:webPrefs(SELFTEST),
+  });
+  accountsWindow.setMenu(null);
+  accountsWindow.once('closed', () => { accountsWindow = null; });
+  accountsWindow.once('ready-to-show', () => { if (!SELFTEST) accountsWindow?.show(); });
+  return accountsWindow.loadFile(path.join(__dirname, 'renderer', 'accounts.html'));
+}
+
 function registerIpc() {
+  const accounts = codexAccounts(SELFTEST ? require('./lib/test-controls').mockAccounts() : undefined);
+  ipcMain.on('accounts:open', event => {
+    if (event.sender === panel?.webContents) openAccounts();
+  });
+  ipcMain.handle('accounts:list', async event => {
+    if (event.sender !== accountsWindow?.webContents) return;
+    try { return {theme, accounts:await accounts.list()}; }
+    catch { return {theme, error:'读取失败，请检查 Magpie 是否运行。'}; }
+  });
+  ipcMain.handle('accounts:switch', async (event, user) => {
+    if (event.sender !== accountsWindow?.webContents || typeof user !== 'string') return;
+    const result = await accounts.select(user);
+    if (!result.error && !SELFTEST) refreshQuotas().then(broadcast);
+    return result;
+  });
   ipcMain.handle('quota:remaining', (event, remaining) =>
     event.sender === panel?.webContents && typeof remaining === 'boolean' && configure({remaining}));
   ipcMain.handle('plans:get', event => {
@@ -632,16 +686,9 @@ function registerIpc() {
   ipcMain.on('panel:show', (event) => {
     if (event.sender === ball?.webContents) showPanel(true);
   });
-  let refreshing = false;
-  ipcMain.on('panel:refresh', async (event) => {
-    if (event.sender !== panel?.webContents || refreshing) return;
-    refreshing = true;
-    try {
-      await refreshAll();
-      broadcast();
-    } finally {
-      refreshing = false;
-    }
+  ipcMain.handle('panel:refresh', event => {
+    if (event.sender !== panel?.webContents) return 'error';
+    return refreshFromMenu(compact);
   });
   ipcMain.on('panel:main', (event) => {
     if (event.sender !== panel?.webContents) return;
@@ -693,8 +740,51 @@ async function runSelftest() {
 
   const evaluate = (code) => panel.webContents.executeJavaScript(code);
   await checkSelections({evaluate, shoot, delay, errors});
+  await checkControls({evaluate, shoot, delay, errors});
   const metrics = nativePanelTest ? {} : await checkOffscreenLayout({evaluate, shoot, delay, errors});
   return checkPanelInteractions({evaluate, shoot, delay, errors, metrics, shots});
+}
+
+async function checkControls({evaluate, shoot, delay, errors}) {
+  await evaluate("document.getElementById('mode').click()");
+  await delay(180);
+  placePanel();
+  await delay(180);
+  const headerOK = await evaluate(`['codex','mode','refresh','close'].every(id => {
+    const box = document.getElementById(id).getBoundingClientRect();
+    return box.width > 0 && box.x >= 0 && box.right <= innerWidth;
+  })`);
+  if (!headerOK) errors.push('简约面板按钮布局异常');
+  await evaluate("document.getElementById('codex').click()");
+  for (let i=0; i<40; i++) {
+    await delay(75);
+    if (accountsWindow && await accountsWindow.webContents.executeJavaScript("!!document.querySelector('.entry button')")) break;
+  }
+  if (!accountsWindow) errors.push('无法打开账号窗口');
+  else {
+    const edit = code => accountsWindow.webContents.executeJavaScript(code);
+    await delay(180);
+    await shoot('accounts', accountsWindow);
+    await edit("document.querySelector('.entry button')?.click()");
+    await delay(250);
+    if (!await edit("!!document.querySelector('.entry:last-child .current')")) errors.push('模拟切换登录失败');
+    await shoot('switched', accountsWindow);
+    accountsWindow.destroy();
+  }
+  if (process.argv.includes('--test-refresh')) {
+    const before = state.fetchedAt.quotas;
+    await evaluate("document.getElementById('refresh').click()");
+    await delay(120);
+    await shoot('refreshing',panel);
+    for (let i=0; i<400 && await evaluate("document.getElementById('refresh').disabled"); i++) await delay(250);
+    const result = await evaluate("document.getElementById('refresh').dataset.result");
+    if (before >= state.fetchedAt.quotas || result !== 'ok') errors.push('手动刷新结果 ' + result);
+    await delay(200);
+    await shoot('refreshed',panel);
+  }
+  await evaluate("document.getElementById('mode').click()");
+  await delay(200);
+  placePanel();
 }
 
 async function checkSelections({evaluate, shoot, delay, errors}) {

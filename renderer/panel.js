@@ -411,7 +411,28 @@
     ['close', 'close'],
   ])
     $(id).innerHTML = icon(key);
-  $('refresh').onclick = api.refresh;
+  $('codex').onclick = api.openAccounts;
+  const refresh = $('refresh');
+  let feedback;
+  refresh.onclick = async () => {
+    clearTimeout(feedback);
+    refresh.disabled = true;
+    refresh.dataset.result = '';
+    refresh.title = '正在刷新全部套餐额度…';
+    refresh.innerHTML = icon('sync', 15);
+    const result = await api.refresh().catch(() => 'error');
+    refresh.disabled = false;
+    refresh.dataset.result = result;
+    refresh.title = {ok:'已刷新全部套餐额度', partial:'部分套餐刷新失败，请查看额度页', error:'刷新失败，请重试'}[result];
+    refresh.setAttribute('aria-label', refresh.title);
+    refresh.innerHTML = result === 'ok' ? icon('check', 16) : '<strong>!</strong>';
+    feedback = setTimeout(() => {
+      refresh.dataset.result = '';
+      refresh.title = '刷新全部套餐额度';
+      refresh.setAttribute('aria-label', refresh.title);
+      refresh.innerHTML = icon('sync', 15);
+    }, result === 'ok' ? 1800 : 5000);
+  };
   $('open').onclick = api.openMain;
   $('close').onclick = api.closePanel;
   window.addEventListener('keydown', (e) => {

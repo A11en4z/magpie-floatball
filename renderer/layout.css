@@ -3,7 +3,6 @@
 }
 .row,
 header,
-.brand,
 nav,
 footer,
 .bar,
@@ -41,16 +40,6 @@ header {
   height: 60px;
   flex: none;
   gap: 10px;
-}
-.brand {
-  gap: 7px;
-  font-size: 19px;
-  font-weight: 660;
-  letter-spacing: -0.6px;
-}
-.brand svg {
-  width: 24px;
-  height: 24px;
 }
 .actions {
   gap: 4px;

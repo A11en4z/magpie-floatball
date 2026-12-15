@@ -6,7 +6,7 @@
   const ns = 'http://www.w3.org/2000/svg';
   const hub = document.createElement('div');
   hub.className = 'hub';
-  hub.append(document.querySelector('.brand svg').cloneNode(true));
+  hub.append(document.getElementById('route-logo').content.cloneNode(true));
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 346 162');
   svg.setAttribute('preserveAspectRatio', 'none');
