@@ -192,11 +192,7 @@
     const head = el('div', 'head');
     const mode = el('button', '', remaining ? '剩余' : '已用');
     mode.insertAdjacentHTML('beforeend', icon('flip', 14));
-    mode.onclick = () => {
-      remaining = !remaining;
-      renderQuota(root, snap);
-      measurePanel();
-    };
+    mode.onclick = () => api.setRemaining(!remaining);
     head.append(
       el('b', '', '套餐额度'),
       el('span', '', snap.quotas.length + ' 个账户'),
@@ -302,23 +298,17 @@
   function renderSummary(snap) {
     const list = $('priorities');
     list.replaceChildren();
-    const accounts = snap.quotas.map(q => {
-      const name = q.name || q.provider;
-      const peers = snap.quotas.filter(item => (item.name || item.provider) === name);
-      const label = peers.length > 1 ? name + ' ' + (peers.indexOf(q) + 1) : name;
-      const windows = q.windows.filter(w => !w.aside && !w.unlimited && Number.isFinite(w.used));
-      return { q, label, w: windows.sort((a, b) => b.used - a.used)[0] };
-    }).sort((a, b) => (b.w?.used ?? -1) - (a.w?.used ?? -1));
-    if (snap.errors.quotas || !accounts.length) {
-      list.append(el('span', '', snap.errors.quotas ? '额度读取异常' : '暂无额度'));
-    } else for (const { q, label, w } of accounts.slice(0, 3)) {
+    if (snap.errors.quotas || !snap.summary.length) {
+      list.append(el('span', '', snap.errors.quotas ? '额度读取异常' :
+        snap.quotas.length ? '所选套餐不可用' : '暂无额度'));
+    } else for (const { index, label, window: w, value, cycle } of snap.summary) {
+      const q = snap.quotas[index];
       const row = el('div', 'priority');
       const name = q.name || q.provider;
-      const cycle = { '5 hours': '5小时', '7 days': '7天', Month: '月度' }[w?.name] || w?.name;
       row.title = [name, q.plan, q.user, cycle, q.error].filter(Boolean).join(' · ');
       row.append(brand(name), el('b', '', label), el('small', '', cycle));
-      if (w) {
-        row.append(meter(w.used, w.used >= 85), el('strong', '', '已用 ' + Math.round(w.used) + '%'),
+      if (value != null) {
+        row.append(meter(value, w.used >= 85), el('strong', '', snap.display.mode + ' ' + value + '%'),
           el('small', '', fmtRel(w.resetsAt, snap.now) || '—'));
         row.lastChild.title = '距重置';
       } else {
@@ -379,6 +369,7 @@
   }
   function render(snap) {
     last = snap;
+    remaining = snap.remaining;
     document.body.dataset.i = String(snap.theme);
     document.body.style.setProperty('--tint', String((100 - snap.panelTransparency) / 100));
     document.body.classList.toggle('native', snap.native);

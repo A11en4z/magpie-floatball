@@ -295,6 +295,8 @@ function snapshot() {
     native: nativeGlass,
     addr: state.addr,
     display: currentReading(),
+    remaining: !!prefs.remaining,
+    summary: summaryRows(plans(state.quotas), prefs),
     quotas: state.quotas,
     usage: state.usage,
     groups: state.groups,
@@ -414,7 +416,7 @@ async function showPanel(hover) {
   broadcast();
 }
 
-const { plans, reading, cycle } = require('./lib/display');
+const { plans, reading, rotationPlans, summaryRows } = require('./lib/display');
 const displayFile = path.join(app.getPath('userData'), 'display.json');
 let prefs = {};
 if (!SELFTEST) {
@@ -437,18 +439,20 @@ function configure(change) {
       fs.renameSync(displayFile + '.tmp', displayFile);
     } catch {
       require('electron').dialog.showErrorBox('悬浮球', '无法保存显示设置，请检查配置目录写入权限。');
-      return;
+      return false;
     }
   }
   cursor = currentReading().key;
   prefs = next;
   scheduleRotation();
   broadcast();
+  return true;
 }
 function advance(direction) {
-  const list = plans(state.quotas);
+  const list = rotationPlans(plans(state.quotas), prefs);
   if (list.length < 2) return;
-  const index = list.findIndex(p => p.key === reading(list, prefs, cursor).key);
+  const active = reading(list, prefs, cursor);
+  const index = list.findIndex(p => p.key === active.key);
   const key = list[(Math.max(0,index) + direction + list.length) % list.length].key;
   if (prefs.fixed) return configure({fixed:key});
   cursor = key;
@@ -462,9 +466,11 @@ function displayMenu() {
     {label:active.title.replaceAll('&','&&'), enabled:false},
     {label:'额度显示', submenu:[false,true].map(remaining =>
       radio(remaining ? '剩余' : '已用', !!prefs.remaining === remaining, () => configure({remaining})))},
-    {label:'显示套餐', submenu:[
-      radio('全部轮播（每 5 秒）', !prefs.fixed, () => configure({fixed:null})),
-      ...list.map(p => radio(p.label, prefs.fixed === p.key, () => configure({fixed:p.key})))
+    {label:'套餐多选（轮播 / 简约卡片）…', click: openPlanPicker},
+    {label:'快速切换套餐', submenu:[
+      ...(prefs.rotation ? [radio('自选轮播', true, openPlanPicker)] : []),
+      radio('全部轮播（每 5 秒）', !prefs.fixed && !prefs.rotation, () => configure({fixed:null, rotation:null})),
+      ...list.map(p => radio(p.label, prefs.fixed === p.key, () => configure({fixed:p.key, rotation:null})))
     ]},
   ];
 }
@@ -516,7 +522,48 @@ function syncRoutes() {
   }
 }
 
+let picker;
+function openPlanPicker() {
+  if (picker && !picker.isDestroyed()) return picker.focus();
+  const area = screen.getDisplayMatching(ball.getBounds()).workArea;
+  const width = Math.min(480, area.width), height = Math.min(550, area.height);
+  picker = new BrowserWindow({
+    width, height, useContentSize: true, minWidth: 380, minHeight: 320,
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + (area.height - height) * .38),
+    autoHideMenuBar: true, alwaysOnTop: true, show: false,
+    backgroundColor: theme ? '#040805' : '#f7f8fb', webPreferences: webPrefs(SELFTEST),
+  });
+  picker.setMenu(null);
+  picker.once('closed', () => { picker = null; });
+  picker.once('ready-to-show', () => { if (!SELFTEST) picker?.show(); });
+  return picker.loadFile(path.join(__dirname, 'renderer', 'picker.html'));
+}
+
 function registerIpc() {
+  ipcMain.handle('quota:remaining', (event, remaining) =>
+    event.sender === panel?.webContents && typeof remaining === 'boolean' && configure({remaining}));
+  ipcMain.handle('plans:get', event => {
+    if (event.sender !== picker?.webContents) return;
+    return {
+      theme, rotation: prefs.fixed ? [prefs.fixed] : prefs.rotation,
+      summary: prefs.summary, error: !!state.errors.quotas,
+      items: plans(state.quotas).map(({key, name, number, indexInList}) => {
+        const q = state.quotas[indexInList];
+        const plan = ({prolite:'Pro Lite', plus:'Plus', pro:'Pro'})[q.plan] || q.plan;
+        return {key, name, number, plan, user: q.user};
+      }),
+    };
+  });
+  ipcMain.handle('plans:save', (event, rotation, summary) => {
+    if (event.sender !== picker?.webContents) return false;
+    const keys = new Set(plans(state.quotas).map(p => p.key));
+    const valid = (arr, max) => arr === null || (Array.isArray(arr) && arr.length > 0 &&
+      arr.length <= max && new Set(arr).size === arr.length && arr.every(key => keys.has(key)));
+    if (!valid(rotation, keys.size) || !valid(summary, 3)) return false;
+    return configure({fixed: rotation?.length === 1 ? rotation[0] : null,
+      rotation: rotation?.length > 1 ? rotation : null, summary});
+  });
   ipcMain.handle('theme:set', (event, id) => event.sender === panel?.webContents && selectTheme(id));
   ipcMain.on('routes:watch', (event, on) => {
     if (event.sender !== panel?.webContents) return;
@@ -643,8 +690,75 @@ async function runSelftest() {
   await shoot('ball', ball);
 
   const evaluate = (code) => panel.webContents.executeJavaScript(code);
+  await checkSelections({evaluate, shoot, delay, errors});
   const metrics = nativePanelTest ? {} : await checkOffscreenLayout({evaluate, shoot, delay, errors});
   return checkPanelInteractions({evaluate, shoot, delay, errors, metrics, shots});
+}
+
+async function checkSelections({evaluate, shoot, delay, errors}) {
+  const saved = {quotas:state.quotas, error:state.errors.quotas, prefs, cursor};
+  state.errors.quotas = '';
+  state.quotas = ['ChatGPT','ChatGPT','MiniMax','OpenCode Go'].map((name,i) => ({
+    name, provider:name, user:'account-' + (i + 1), plan:i === 0 ? 'plus' : 'pro',
+    windows:[{name:'7 days', used:20+i*10, remaining:80-i*10}],
+  }));
+  const list = plans(state.quotas);
+  configure({fixed:list[0].key, remaining:false});
+  await delay(150);
+  await evaluate("document.querySelector('#quota .head button').click()");
+  await delay(120);
+  if (!prefs.remaining || currentReading().value !== 80) errors.push('额度口径同步失败');
+  await displayMenu().find(item => item.click === openPlanPicker).click();
+  await delay(250);
+  const edit = code => picker.webContents.executeJavaScript(code);
+  const valid = await edit(`(() => {
+    const r = document.querySelectorAll('[name=rotation]');
+    const s = document.querySelectorAll('[name=summary]');
+    if (r.length !== 4 || !r[0].checked) return false;
+    r[2].click();
+    s[1].click(); s[3].click(); s[0].click();
+    const limited = s[2].disabled;
+    s[0].click();
+    return limited && !s[2].disabled;
+  })()`);
+  if (!valid) errors.push('套餐多选或最多三项校验失败');
+  await delay(120);
+  await shoot('picker', picker);
+  await edit("document.getElementById('save').click()");
+  await delay(200);
+  if (picker) picker.destroy();
+  selectTheme(1);
+  await openPlanPicker();
+  await delay(250);
+  const restored = await edit(`Array.from(document.querySelectorAll('input'), el => Number(el.checked)).join('')`);
+  if (restored !== '10011001') errors.push('重新打开套餐选择时勾选状态错误');
+  await shoot('picker-dark', picker);
+  picker.destroy();
+  selectTheme(0);
+  const sequence = [];
+  for (const direction of [1,1,-1]) { advance(direction); sequence.push(currentReading().key); }
+  if (sequence.join() !== [list[2].key,list[0].key,list[2].key].join()) errors.push('自选轮播范围错误');
+  await evaluate("document.getElementById('mode').click()");
+  await delay(250);
+  placePanel();
+  await delay(120);
+  const rows = await evaluate(`Array.from(document.querySelectorAll('.priority'), r =>
+    [r.querySelector('b').textContent,r.querySelector('strong').textContent,r.querySelector('i').style.width])`);
+  if (JSON.stringify(rows) !== JSON.stringify([['ChatGPT 2','剩余 70%','70%'],['OpenCode Go','剩余 50%','50%']]))
+    errors.push('简约卡片自选套餐或剩余额度错误');
+  await shoot('custom-summary',panel);
+  configure({remaining:false});
+  await delay(150);
+  if (await evaluate("document.querySelector('.priority strong')?.textContent") !== '已用 30%')
+    errors.push('简约卡片已用额度错误');
+  await evaluate("document.getElementById('mode').click()");
+  state.quotas = saved.quotas;
+  state.errors.quotas = saved.error;
+  prefs = saved.prefs;
+  cursor = saved.cursor;
+  placePanel();
+  broadcast();
+  await delay(250);
 }
 
 async function checkOffscreenLayout({evaluate, shoot, delay, errors}) {

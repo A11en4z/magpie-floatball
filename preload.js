@@ -2,6 +2,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('floatball', {
+  setRemaining: value => ipcRenderer.invoke('quota:remaining', value),
+  getPlans: () => ipcRenderer.invoke('plans:get'),
+  savePlans: (rotation, summary) => ipcRenderer.invoke('plans:save', rotation, summary),
   setTheme: (id) => ipcRenderer.invoke('theme:set', id),
   watchRoutes: (on) => ipcRenderer.send('routes:watch', on),
   onPanelCursor: (cb) => ipcRenderer.on('panel:cursor', (_, point, tracking) => cb(point, tracking)),
