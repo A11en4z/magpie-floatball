@@ -116,39 +116,47 @@
 
   // Measure the stationary surface so the transformed edges cannot move the hit area.
   let tilted;
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let cursor = null;
   function resetTilt() {
     if (!tilted) return;
     tilted.classList.remove('tilting');
     tilted.style.removeProperty('transform');
     tilted = null;
   }
-  body.addEventListener('pointermove', event => {
-    const surface = event.target.closest('.tilt-surface');
-    if (!surface || event.pointerType === 'touch' || reducedMotion.matches) return resetTilt();
-    const card = surface.firstElementChild;
+  function updateTilt(point) {
+    cursor = point;
+    if (!point) return resetTilt();
+    const surface = compact ? document.documentElement :
+      document.elementFromPoint(point.x, point.y)?.closest('.tilt-surface');
+    if (!surface) return resetTilt();
+    const card = compact ? document.body : surface.firstElementChild;
     if (card !== tilted) resetTilt();
     const rect = surface.getBoundingClientRect();
-    const x = 2 * (event.clientX - rect.left) / rect.width - 1;
-    const y = 2 * (event.clientY - rect.top) / rect.height - 1;
+    if (!rect.width || !rect.height) return resetTilt();
+    const x = 2 * (point.x - rect.left) / rect.width - 1;
+    const y = 2 * (point.y - rect.top) / rect.height - 1;
     const limit = 12 / Math.max(1, Math.hypot(x, y));
-    const rx = -y * limit;
-    const ry = x * limit;
+    // Lift the edge nearest the cursor so the compact controls stay under it.
+    const rx = y * limit;
+    const ry = -x * limit;
     // Keep the near edge inside the scroll viewport as it approaches the viewer.
     const depth = (rect.width * Math.abs(Math.sin(ry * Math.PI / 180)) +
       rect.height * Math.abs(Math.sin(rx * Math.PI / 180))) / 2;
     tilted = card;
     card.classList.add('tilting');
     card.style.transform = `perspective(800px) translateZ(-${depth}px) rotateX(${rx}deg) rotateY(${ry}deg)`;
+  }
+  api.onPanelCursor(updateTilt);
+  window.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'touch') updateTilt({x:event.clientX, y:event.clientY});
   });
-  body.addEventListener('pointerleave', event => {
-    if (event.target === body || event.target === tilted?.parentElement) resetTilt();
-  }, true);
-  body.addEventListener('pointercancel', resetTilt);
-  body.addEventListener('scroll', resetTilt);
-  window.addEventListener('blur', resetTilt);
-  document.addEventListener('visibilitychange', resetTilt);
-  reducedMotion.addEventListener('change', resetTilt);
+  document.documentElement.addEventListener('pointerleave', () => updateTilt(null));
+  window.addEventListener('pointercancel', () => updateTilt(null));
+  body.addEventListener('scroll', () => updateTilt(cursor));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) updateTilt(null);
+  });
+
   function account(q, now) {
     const card = el('div', 'pq-card q');
     const line = el('div', 'row');
@@ -330,6 +338,7 @@
   }
 
   function applyMode() {
+    updateTilt(null);
     document.body.classList.toggle('compact', compact);
     $('mode').textContent = compact ? '完整' : '简约';
     $('mode').title = compact ? '切换到完整模式' : '切换到简约模式';
@@ -378,6 +387,7 @@
     renderQuota($('quota'), snap);
     renderUsage($('usage'), snap);
     renderRoute($('groups'), snap);
+    updateTilt(cursor);
     footer();
   }
   for (const btn of tabs) {

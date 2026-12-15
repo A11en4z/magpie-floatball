@@ -5,9 +5,10 @@ const path = require('node:path');
 const magpie = require('./lib/magpie');
 
 const SELFTEST = process.argv.includes('--selftest');
+const nativePanelTest = SELFTEST && process.argv.includes('--native-panel');
 if (SELFTEST) app.setPath('userData', path.join(__dirname, 'AIWorkSpace', 'test-profile'));
 const nativeGlass =
-  !SELFTEST && process.platform === 'win32' && Number(require('node:os').release().split('.')[2]) >= 22621;
+  (!SELFTEST || nativePanelTest) && process.platform === 'win32' && Number(require('node:os').release().split('.')[2]) >= 22621;
 const themeFile = path.join(app.getPath('userData'), 'theme.json');
 const validTheme = (value) => [0, 1].includes(value);
 function loadTheme() {
@@ -212,6 +213,30 @@ function createPanel(offscreen) {
   panel.on('resize', syncBackdrop);
   panel.on('hide', () => { if (backdrop && !backdrop.isDestroyed()) backdrop.hide(); });
   panel.on('show', syncRoutes);
+  // Inactive windows and draggable header areas may receive no DOM pointer events.
+  let cursorTimer;
+  function stopCursorTracking() {
+    clearInterval(cursorTimer);
+    cursorTimer = null;
+  }
+  panel.on('show', () => {
+    stopCursorTracking();
+    let last = null;
+    cursorTimer = setInterval(() => {
+      const point = cursorPosition();
+      const { x, y, width, height } = panel.getContentBounds();
+      const dx = point.x - x, dy = point.y - y;
+      const inside = dx >= 0 && dy >= 0 && dx < width && dy < height;
+      if (inside ? last?.x === dx && last?.y === dy : !last) return;
+      last = inside ? { x: dx, y: dy } : null;
+      panel.webContents.send('panel:cursor', last);
+    }, 25);
+  });
+  panel.on('hide', () => {
+    stopCursorTracking();
+    if (!panel.webContents.isDestroyed()) panel.webContents.send('panel:cursor', null);
+  });
+  panel.on('closed', stopCursorTracking);
   panel.on('hide', stopHoverWatch);
   panel.on('closed', stopHoverWatch);
   panel.on('hide', syncRoutes);
@@ -608,6 +633,11 @@ async function runSelftest() {
   await shoot('ball', ball);
 
   const evaluate = (code) => panel.webContents.executeJavaScript(code);
+  const metrics = nativePanelTest ? {} : await checkOffscreenLayout({evaluate, shoot, delay, errors});
+  return checkPanelInteractions({evaluate, shoot, delay, errors, metrics, shots});
+}
+
+async function checkOffscreenLayout({evaluate, shoot, delay, errors}) {
   const metrics = await evaluate(`(() => {
     const quota = document.querySelector('#quota');
     const first = quota.querySelector('.pq-card');
@@ -777,8 +807,51 @@ async function runSelftest() {
   broadcast();
   moveBall(originX, originY);
   await delay(120);
+  return metrics;
+}
+
+async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, shots}) {
   const outside = { x: -10000, y: -10000 };
   cursorPosition = () => outside;
+  async function verifyPanelTilt(opening) {
+    const restoreCursor = cursorPosition;
+    for (const mini of [false, true]) {
+      const name = opening + (mini ? '-compact' : '-full');
+      if (mini) {
+        await evaluate("document.getElementById('mode').click()");
+        await delay(250);
+      }
+      const target = await evaluate(`(() => {
+        const el = document.querySelector('.view section:not([hidden]) .tilt-surface');
+        const rect = document.body.classList.contains('compact')
+          ? document.documentElement.getBoundingClientRect() : el?.getBoundingClientRect();
+        return rect && {x: Math.round(rect.width * .85 + rect.left), y: Math.round(rect.top + rect.height * .28)};
+      })()`);
+      if (!target) { errors.push(name + ' 无测试卡片'); continue; }
+      cursorPosition = () => {
+        const bounds = panel.getContentBounds();
+        return { x: bounds.x + target.x, y: bounds.y + target.y };
+      };
+      await delay(200);
+      broadcast();
+      await delay(220);
+      const selector = mini ? 'body.compact' : '.view section:not([hidden]) .tilt-surface > *';
+      const matrix = () => evaluate(`(() => {
+        const item = document.querySelector('${selector}');
+        const m = new DOMMatrix(getComputedStyle(item).transform);
+        return [m.m13, m.m23, m.m43];
+      })()`);
+      const [x, y, depth] = await matrix();
+      if (Math.abs(x) < .03 || Math.abs(y) < .03 || depth >= 0) errors.push(name + ' 双轴倾斜失败');
+      await shoot(name, panel);
+      cursorPosition = () => center(ball);
+      await delay(500);
+      if ((await matrix()).some(v => Math.abs(v) > .001)) errors.push(name + ' 未回正');
+    }
+    await evaluate("document.getElementById('mode').click()");
+    await delay(250);
+    cursorPosition = restoreCursor;
+  }
   const click = { before: panel.isVisible(), after: false };
   ball.webContents.sendInputEvent({ type: 'mouseDown', x: 32, y: 32, button: 'left', clickCount: 1 });
   ball.webContents.sendInputEvent({ type: 'mouseUp', x: 32, y: 32, button: 'left', clickCount: 1 });
@@ -786,6 +859,7 @@ async function runSelftest() {
   click.after = panel.isVisible();
   if (click.before === click.after) errors.push('点击悬浮球没有切换面板显示状态');
 
+  await verifyPanelTilt('click');
   panel.hide();
   const pointer = (type, buttons = 0) =>
     ball.webContents.executeJavaScript(
@@ -803,7 +877,7 @@ async function runSelftest() {
   await pointer('mouseenter', 1);
   await delay(1100);
   if (panel.isVisible()) errors.push('拖动时误展开');
-  const center = (win) => {
+  function center(win) {
     const { x, y, width, height } = win.getBounds();
     return { x: x + width / 2, y: y + height / 2 };
   };
@@ -823,6 +897,7 @@ async function runSelftest() {
   cursorPosition = () => center(panel);
   await delay(450);
   if (!panel.isVisible()) errors.push('从悬浮球进入面板时误收起');
+  await verifyPanelTilt('hover');
   cursorPosition = () => outside;
   await delay(150);
   cursorPosition = () => center(ball);
@@ -858,7 +933,7 @@ async function runSelftest() {
 async function start() {
   syncGlassAppearance();
   createBall(SELFTEST);
-  createPanel(SELFTEST);
+  createPanel(SELFTEST && !nativePanelTest);
   registerIpc();
   if (SELFTEST) {
     await runSelftest();
