@@ -10,10 +10,11 @@
     <link rel="stylesheet" href="themes.css" />
     <link rel="stylesheet" href="layout.css" />
     <link rel="stylesheet" href="panel.css" />
+    <link rel="stylesheet" href="accounts.css" />
   </head>
   <body class="panel" data-i="0">
     <header class="top">
-      <button id="codex" title="切换 Codex 登录账号" aria-label="切换 Codex 登录账号">Codex<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+      <button id="codex" aria-controls="accounts" aria-expanded="false" title="切换 Codex 登录账号" aria-label="切换 Codex 登录账号">Codex<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
       <span class="grow"></span>
       <span id="live">路由连接中</span>
       <div class="actions">
@@ -23,6 +24,10 @@
         <button id="close" title="收起"></button>
       </div>
     </header>
+    <div id="accounts" hidden role="group" aria-label="切换 Codex 登录账号">
+      <div id="account-list"></div>
+      <div id="account-status" role="status" hidden></div>
+    </div>
     <div id="summary">
       <div id="priorities"></div>
       <div id="today"></div>
@@ -63,6 +68,7 @@
         ></template>
     <script src="art.js"></script>
     <script src="routes.js"></script>
+    <script src="accounts.js"></script>
     <script src="panel.js"></script>
   </body>
 </html>

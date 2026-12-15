@@ -1,54 +1,96 @@
 'use strict';
-const api = window.floatball;
-const get = id => document.getElementById(id);
-function statusText(message, error = false) {
-  get('status').textContent = message;
-  get('status').classList.toggle('error', error);
-}
-function render(accounts) {
-  const root = get('accounts');
-  root.replaceChildren();
-  for (const account of accounts) {
-    const row = document.createElement('div');
-    row.className = 'entry';
-    const info = document.createElement('div');
-    const email = document.createElement('strong');
-    email.textContent = account.user;
-    const plan = document.createElement('small');
-    plan.textContent = 'ChatGPT ' + ({prolite:'Pro Lite', plus:'Plus', pro:'Pro'}[account.plan] || account.plan);
-    info.append(email, plan);
-    row.append(info);
-    if (account.active || !account.enabled) {
-      const label = document.createElement('span');
-      label.className = 'current';
-      label.textContent = account.active ? '当前登录' : '不可用';
-      row.append(label);
-    } else {
-      const button = document.createElement('button');
-      button.textContent = '切换登录';
-      button.onclick = () => load(account.user);
-      row.append(button);
+function setupAccountDropdown(resetTilt) {
+  const api = window.floatball;
+  const trigger = document.getElementById('codex');
+  const menu = document.getElementById('accounts');
+  const list = document.getElementById('account-list');
+  const status = document.getElementById('account-status');
+  let pending = false, switching = false, timer, updated = 0;
+
+  function feedback(text = '', error = false) {
+    status.hidden = !text;
+    status.textContent = text;
+    status.classList.toggle('error', error);
+  }
+  function close() {
+    clearTimeout(timer);
+    menu.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+  }
+  function render(accounts) {
+    list.replaceChildren();
+    for (const account of accounts) {
+      const row = document.createElement('button');
+      row.className = 'account-option';
+      row.disabled = account.active || !account.enabled;
+      row.setAttribute('aria-current', String(account.active));
+      const info = document.createElement('span');
+      const email = document.createElement('strong');
+      email.textContent = account.user;
+      row.title = account.user;
+      const plan = document.createElement('small');
+      plan.textContent = 'ChatGPT ' + ({prolite:'Pro Lite', plus:'Plus', pro:'Pro'}[account.plan] || account.plan);
+      info.append(email, plan);
+      const action = document.createElement('span');
+      action.textContent = account.active ? '✓ 当前登录' : account.enabled ? '切换' : '不可用';
+      row.append(info, action);
+      row.onclick = () => load(account.user);
+      list.append(row);
     }
-    root.append(row);
   }
-  if (!accounts.length) root.textContent = '请先在 Magpie 中添加 ChatGPT 账号。';
-}
-async function load(user) {
-  for (const btn of document.querySelectorAll('button:not(#close)')) btn.disabled = true;
-  statusText(user ? '正在切换登录…' : '正在读取账号…');
-  try {
-    const result = user ? await api.switchCodex(user) : await api.getCodexAccounts();
-    if (result.theme != null) document.body.dataset.i = result.theme;
-    if (result.accounts) render(result.accounts);
-    if (result.error) statusText(result.error, true);
-    else statusText(user ? '已切换。若桌面端仍显示原账号，请重启 Codex。' : '共 ' + result.accounts.length + ' 个账号');
-  } catch {
-    statusText('无法读取账号，请检查 Magpie 是否运行。', true);
-  } finally {
-    for (const btn of document.querySelectorAll('button')) btn.disabled = false;
+  async function load(user) {
+    if (pending) return;
+    pending = true;
+    switching = !!user;
+    list.inert = true;
+    feedback(user ? '正在切换登录…' : '正在读取账号…');
+    try {
+      const result = user ? await api.switchCodex(user) : await api.getCodexAccounts();
+      if (result.accounts) render(result.accounts);
+      updated = result.error ? 0 : Date.now();
+      if (result.error) feedback(result.error, true);
+      else if (!result.accounts.length) feedback('请先在 Magpie 中添加 ChatGPT 账号。');
+      else if (user) {
+        feedback('已切换登录');
+        timer = setTimeout(close, 950);
+      } else feedback();
+    } catch {
+      updated = 0;
+      feedback('读取失败，请检查 Magpie 后重新展开。', true);
+    } finally {
+      pending = switching = false;
+      list.inert = false;
+    }
   }
+  function open() {
+    clearTimeout(timer);
+    resetTilt();
+    menu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    if (!pending && (!list.childElementCount || Date.now() - updated > 10000)) load();
+    else if (!pending) feedback();
+  }
+  trigger.onclick = () => menu.hidden ? open() : close();
+  api.onAccountDropdown(show => show ? open() : close());
+  document.addEventListener('pointerdown', e => {
+    if (!menu.hidden && !menu.contains(e.target) && !trigger.contains(e.target)) close();
+  }, true);
+  window.addEventListener('blur', close);
+  window.addEventListener('keydown', e => {
+    if (menu.hidden) {
+      if (e.target === trigger && e.key === 'ArrowDown') open();
+      else return;
+    }
+    if (e.key === 'Escape') {
+      e.stopImmediatePropagation();
+      close();
+      trigger.focus();
+    } else if (!switching && ['ArrowDown','ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const options = [...list.querySelectorAll('button:enabled')];
+      const i = options.indexOf(document.activeElement);
+      const next = e.key === 'ArrowDown' ? i + 1 : (i <= 0 ? options.length : i) - 1;
+      options[next % options.length]?.focus();
+    }
+  });
 }
-get('reload').onclick = () => load();
-get('close').onclick = () => window.close();
-window.addEventListener('keydown', e => { if (e.key === 'Escape') window.close(); });
-load();

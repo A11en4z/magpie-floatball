@@ -125,7 +125,7 @@
   }
   function updateTilt(point) {
     cursor = point;
-    if (!point) return resetTilt();
+    if (!point || !$('accounts').hidden) return resetTilt();
     const surface = compact ? document.documentElement :
       document.elementFromPoint(point.x, point.y)?.closest('.tilt-surface');
     if (!surface) return resetTilt();
@@ -411,7 +411,7 @@
     ['close', 'close'],
   ])
     $(id).innerHTML = icon(key);
-  $('codex').onclick = api.openAccounts;
+  setupAccountDropdown(resetTilt);
   const refresh = $('refresh');
   let feedback;
   refresh.onclick = async () => {
@@ -436,7 +436,7 @@
   $('open').onclick = api.openMain;
   $('close').onclick = api.closePanel;
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') api.closePanel();
+    if (e.key === 'Escape' && !e.defaultPrevented) api.closePanel();
   });
   window.addEventListener('resize', () => {
     if (last && !compact) measurePanel();

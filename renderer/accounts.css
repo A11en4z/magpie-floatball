@@ -1,12 +1,49 @@
-#accounts { padding: 0 14px 8px 18px; }
-.entry {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 13px 0; border-bottom: 1px solid var(--line);
+#codex[aria-expanded=true] { background: var(--track); }
+#codex[aria-expanded=true] svg { transform: rotate(180deg); }
+#accounts {
+  position: absolute;
+  z-index: 20;
+  top: 45px;
+  left: 12px;
+  width: min(316px, calc(100% - 24px));
+  max-height: calc(100% - 54px);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 12px;
+  background: #fbfcfe;
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 20px #07121f29, 0 1px 3px #07121f12;
+  -webkit-app-region: no-drag;
 }
-.entry div { min-width: 0; }
-.entry strong { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
-.entry small { margin-top: 3px; font-size: 12px; }
-.entry button, .current { width: 76px; flex: none; text-align: center; }
-.entry button { padding: 6px 0; color: var(--accentInk); background: var(--accent); }
-.current { color: var(--good); font-weight: 600; }
-#status.error { color: var(--warn); }
+.compact #accounts { top: 35px; max-height: calc(100% - 43px); }
+[data-i='1'] #accounts { background: #101411; box-shadow: 0 6px 20px #0008; }
+#account-list { overflow-y: auto; scrollbar-width: thin; }
+.account-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 9px;
+  text-align: left;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.account-option:disabled { cursor: default; color: var(--sub); }
+.account-option:disabled:hover { filter: none; }
+.account-option:enabled:hover, .account-option:focus-visible { background: var(--track); }
+.account-option[aria-current=true] { color: var(--ink); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.account-option > span:first-child { min-width: 0; }
+.account-option strong, .account-option small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-option strong { font-weight: 600; }
+.account-option small { font-size: 11px; color: var(--sub); }
+.account-option > span:last-child { flex: none; font-size: 11px; }
+.account-option[aria-current=true] > span:last-child { color: var(--good); }
+#account-status { padding: 4px 9px; color: var(--text); font-size: 11px; }
+#account-status.error { color: var(--warn); }

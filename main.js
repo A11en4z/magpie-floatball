@@ -237,7 +237,10 @@ function createPanel(offscreen) {
   });
   panel.on('hide', () => {
     stopCursorTracking();
-    if (!panel.webContents.isDestroyed()) panel.webContents.send('panel:cursor', null, false);
+    if (!panel.webContents.isDestroyed()) {
+      panel.webContents.send('accounts:dropdown', false);
+      panel.webContents.send('panel:cursor', null, false);
+    }
   });
   panel.on('closed', stopCursorTracking);
   panel.on('hide', stopHoverWatch);
@@ -542,7 +545,6 @@ function openPlanPicker() {
   return picker.loadFile(path.join(__dirname, 'renderer', 'picker.html'));
 }
 
-let accountsWindow;
 let refreshTask;
 function refreshFromMenu(onlyQuotas) {
   if (refreshTask) return refreshTask;
@@ -560,38 +562,20 @@ function refreshFromMenu(onlyQuotas) {
 }
 
 function openAccounts() {
-  if (accountsWindow && !accountsWindow.isDestroyed()) {
-    accountsWindow.show();
-    accountsWindow.focus();
-    return;
-  }
-  const area = screen.getDisplayMatching(ball.getBounds()).workArea;
-  const width = Math.min(444, area.width), height = Math.min(326, area.height);
-  accountsWindow = new BrowserWindow({
-    width, height, useContentSize:true, minWidth:360, minHeight:270,
-    x:Math.round(area.x + (area.width - width) / 2),
-    y:Math.round(area.y + (area.height - height) * .38),
-    alwaysOnTop:true, show:false, backgroundColor:theme ? '#040805' : '#f7f8fb',
-    webPreferences:webPrefs(SELFTEST),
-  });
-  accountsWindow.setMenu(null);
-  accountsWindow.once('closed', () => { accountsWindow = null; });
-  accountsWindow.once('ready-to-show', () => { if (!SELFTEST) accountsWindow?.show(); });
-  return accountsWindow.loadFile(path.join(__dirname, 'renderer', 'accounts.html'));
+  if (!panel || panel.isDestroyed()) return;
+  if (!panel.isVisible()) showPanel(false);
+  panel.webContents.send('accounts:dropdown', true);
 }
 
 function registerIpc() {
   const accounts = codexAccounts(SELFTEST ? require('./lib/test-controls').mockAccounts() : undefined);
-  ipcMain.on('accounts:open', event => {
-    if (event.sender === panel?.webContents) openAccounts();
-  });
   ipcMain.handle('accounts:list', async event => {
-    if (event.sender !== accountsWindow?.webContents) return;
+    if (event.sender !== panel?.webContents) return;
     try { return {theme, accounts:await accounts.list()}; }
     catch { return {theme, error:'读取失败，请检查 Magpie 是否运行。'}; }
   });
   ipcMain.handle('accounts:switch', async (event, user) => {
-    if (event.sender !== accountsWindow?.webContents || typeof user !== 'string') return;
+    if (event.sender !== panel?.webContents || typeof user !== 'string') return;
     const result = await accounts.select(user);
     if (!result.error && !SELFTEST) refreshQuotas().then(broadcast);
     return result;
@@ -755,22 +739,24 @@ async function checkControls({evaluate, shoot, delay, errors}) {
     return box.width > 0 && box.x >= 0 && box.right <= innerWidth;
   })`);
   if (!headerOK) errors.push('简约面板按钮布局异常');
+  const count = BrowserWindow.getAllWindows().length;
   await evaluate("document.getElementById('codex').click()");
-  for (let i=0; i<40; i++) {
-    await delay(75);
-    if (accountsWindow && await accountsWindow.webContents.executeJavaScript("!!document.querySelector('.entry button')")) break;
-  }
-  if (!accountsWindow) errors.push('无法打开账号窗口');
-  else {
-    const edit = code => accountsWindow.webContents.executeJavaScript(code);
-    await delay(180);
-    await shoot('accounts', accountsWindow);
-    await edit("document.querySelector('.entry button')?.click()");
-    await delay(250);
-    if (!await edit("!!document.querySelector('.entry:last-child .current')")) errors.push('模拟切换登录失败');
-    await shoot('switched', accountsWindow);
-    accountsWindow.destroy();
-  }
+  await delay(250);
+  const fits = () => evaluate(`(() => {
+    const menu = document.getElementById('accounts');
+    const bounds = menu.getBoundingClientRect();
+    return !menu.hidden && bounds.bottom <= innerHeight && bounds.right <= innerWidth &&
+      menu.querySelectorAll('.account-option').length === 2 && !!menu.querySelector('[aria-current=true]');
+  })()`);
+  if (!await fits() || BrowserWindow.getAllWindows().length !== count) errors.push('简约面板账号下拉异常');
+  await shoot('accounts', panel);
+  await evaluate("document.querySelector('.account-option:not(:disabled)')?.click()");
+  await delay(250);
+  if (!await evaluate("!!document.querySelector('.account-option:last-child[aria-current=true]')"))
+    errors.push('模拟切换登录失败');
+  await shoot('switched', panel);
+  await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))");
+  if (!await evaluate("document.getElementById('accounts').hidden")) errors.push('账号下拉未收起');
   if (process.argv.includes('--test-refresh')) {
     const before = state.fetchedAt.quotas;
     await evaluate("document.getElementById('refresh').click()");
@@ -785,6 +771,12 @@ async function checkControls({evaluate, shoot, delay, errors}) {
   await evaluate("document.getElementById('mode').click()");
   await delay(200);
   placePanel();
+  panel.webContents.send('accounts:dropdown', true);
+  await delay(250);
+  if (!await fits()) errors.push('完整面板账号下拉异常');
+  await shoot('accounts-full', panel);
+  await evaluate("document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))");
+  if (!await evaluate("document.getElementById('accounts').hidden")) errors.push('点击外部未收起账号下拉');
 }
 
 async function checkSelections({evaluate, shoot, delay, errors}) {
@@ -1089,6 +1081,17 @@ async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, 
       cursorPosition = () => center(ball);
       await delay(500);
       if ((await matrix()).some(v => Math.abs(v) > .001)) errors.push(name + ' 未回正');
+      if (mini) openAccounts();
+      else await evaluate("document.getElementById('codex').click()");
+      await delay(350);
+      if (!await evaluate(`(() => {
+        const row = document.querySelector('.account-option:enabled');
+        if (!row) return false;
+        const r = row.getBoundingClientRect();
+        return document.elementFromPoint(r.left + 10, r.top + 12)?.closest('.account-option') === row;
+      })()`)) errors.push(name + ' 账号下拉无法点选');
+      await shoot('dropdown-' + name, panel);
+      await evaluate("document.getElementById('codex').click()");
     }
     await evaluate("document.getElementById('mode').click()");
     await delay(250);
