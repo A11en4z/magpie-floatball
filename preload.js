@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('floatball', {
     ipcRenderer.on('snapshot', handler);
     return () => ipcRenderer.removeListener('snapshot', handler);
   },
+  onShift: cb => ipcRenderer.on('ball:shift', (_, x) => cb(x)),
   dragStart: () => ipcRenderer.send('ball:drag-start'),
   dragMove: () => ipcRenderer.send('ball:drag-move'),
   dragEnd: () => ipcRenderer.send('ball:drag-end'),

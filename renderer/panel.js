@@ -294,6 +294,7 @@
     root.append(el('div', 'head', snap.groups.length + ' 个路由组'), picks);
   }
 
+  let docked = false;
   let compact = localStorage.getItem('compact') === '1';
   function renderSummary(snap) {
     const list = $('priorities');
@@ -332,17 +333,17 @@
     }
   }
 
-  function applyMode() {
+  function applyMode(redraw = true) {
     updateTilt(null);
     document.body.classList.toggle('compact', compact);
     $('mode').textContent = compact ? '完整' : '简约';
     $('mode').title = compact ? '切换到完整模式' : '切换到简约模式';
     api.watchRoutes(compact || active === 'route');
-    if (last) render(last);
+    if (redraw && last) render(last);
   }
   $('mode').onclick = () => {
     compact = !compact;
-    localStorage.setItem('compact', compact ? '1' : '0');
+    if (!docked) localStorage.setItem('compact', compact ? '1' : '0');
     applyMode();
   };
   applyMode();
@@ -368,6 +369,11 @@
     measurePanel();
   }
   function render(snap) {
+    if (docked !== snap.docked) {
+      docked = snap.docked;
+      compact = docked || localStorage.getItem('compact') === '1';
+      applyMode(false);
+    }
     last = snap;
     remaining = snap.remaining;
     document.body.dataset.i = String(snap.theme);

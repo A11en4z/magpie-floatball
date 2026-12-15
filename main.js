@@ -62,8 +62,8 @@ function applyPluginSettings() {
   if (ballSize !== settings.size) {
     ballSize = settings.size;
     resizeWindow(ball, ballSize, ballSize);
+    settleBall(dock);
     broadcast();
-    if (panel.isVisible()) placePanel();
   }
   if (settings.opacity !== opacity) {
     opacity = settings.opacity;
@@ -135,7 +135,7 @@ function savePosition() {
   try {
     const [x, y] = ball.getPosition();
     fs.mkdirSync(path.dirname(posFile()), { recursive: true });
-    fs.writeFileSync(posFile(), JSON.stringify({ x, y }));
+    fs.writeFileSync(posFile(), JSON.stringify({ x, y, dock }));
   } catch (_) {}
 }
 
@@ -144,10 +144,10 @@ function createBall(offscreen) {
   const saved = SELFTEST ? null : loadPosition();
   const area = saved ? screen.getDisplayNearestPoint(saved).workArea : wa;
   const x = saved
-    ? Math.max(area.x, Math.min(saved.x, area.x + area.width - 80))
+    ? Math.max(area.x, Math.min(saved.x, area.x + area.width - ballSize))
     : wa.x + wa.width - ballSize - 24;
   const y = saved
-    ? Math.max(area.y, Math.min(saved.y, area.y + area.height - 80))
+    ? Math.max(area.y, Math.min(saved.y, area.y + area.height - ballSize))
     : wa.y + Math.round(wa.height * 0.62);
   ball = new BrowserWindow({
     width: ballSize,
@@ -166,7 +166,11 @@ function createBall(offscreen) {
   });
   ball.setAlwaysOnTop(true, 'screen-saver');
   ball.loadFile(path.join(__dirname, 'renderer', 'ball.html'));
+  if (!SELFTEST) ball.webContents.once('did-finish-load', () => {
+    settleBall(['left', 'right'].includes(saved?.dock) ? saved.dock : null);
+  });
   ball.on('closed', () => {
+    clearInterval(dockTimer);
     ball = null;
   });
 }
@@ -276,6 +280,83 @@ function moveBall(x, y) {
   ball.setBounds({ x, y, width: ballSize, height: ballSize });
 }
 
+// Keep the native window inside its display, including at shared monitor edges.
+const SNAP = 16;
+const PEEK = 14;
+let dock = null;
+let tucked = false;
+let dockTimer;
+let awaySince = 0;
+let menuOpen = false;
+let pinPending = false;
+let restoreOpen = false;
+let releasePoint = null;
+
+function undockBall() {
+  if (!dock) return;
+  clearInterval(dockTimer);
+  dock = null;
+  releasePoint = null;
+  pinPending = false;
+  tuck(false);
+  stopHoverWatch();
+  if (!restoreOpen && panel?.isVisible()) panel.hide();
+  broadcast();
+}
+
+function tuck(value) {
+  if (tucked === value) return;
+  tucked = value;
+  ball.setIgnoreMouseEvents(value);
+  const shift = value ? (dock === 'right' ? 1 : -1) * (ballSize - PEEK) : 0;
+  ball.webContents.send('ball:shift', shift);
+}
+
+function watchDock() {
+  const point = cursorPosition();
+  const b = ball.getBounds();
+  const inside = point.y >= b.y && point.y < b.y + b.height && point.x >= b.x && point.x < b.x + b.width;
+  // A stationary pointer at the drop point should not immediately wake the ball.
+  if (releasePoint && (!inside || Math.hypot(point.x-releasePoint.x, point.y-releasePoint.y) > 3))
+    releasePoint = null;
+  const inStrip = dock === 'right' ? point.x >= b.x + b.width - PEEK : point.x < b.x + PEEK;
+  const over = !releasePoint && inside &&
+    (!tucked || (inStrip && Math.abs(point.y - b.y - b.height / 2) <= b.height * .4));
+  if (over || drag || menuOpen) {
+    awaySince = 0;
+    tuck(false);
+  } else if (!tucked) {
+    awaySince ||= Date.now();
+    if (Date.now() - awaySince >= 400) tuck(true);
+  }
+}
+
+function settleBall(side) {
+  clearInterval(dockTimer);
+  tuck(false);
+  const b = ball.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const right = wa.x + wa.width - ballSize;
+  const next = side || (b.x <= wa.x + SNAP ? 'left' : b.x >= right - SNAP ? 'right' : null);
+  if (dock && !next) undockBall();
+  const entering = !dock && !!next;
+  dock = next;
+  const y = Math.max(wa.y, Math.min(b.y, wa.y + wa.height - ballSize));
+  moveBall(dock === 'right' ? right : dock === 'left' ? wa.x : b.x, y);
+  if (entering) {
+    restoreOpen = panel.isVisible() && !hoverWatch;
+    stopHoverWatch();
+    releasePoint = cursorPosition();
+    pinPending = true;
+    broadcast();
+  }
+  if (dock) {
+    awaySince = 0;
+    dockTimer = setInterval(watchDock, 40);
+  }
+  if (panel?.isVisible()) placePanel();
+}
+
 function placePanel() {
   if (!ball || !panel || ball.isDestroyed() || panel.isDestroyed()) return;
   const b = ball.getBounds();
@@ -287,6 +368,11 @@ function placePanel() {
   const centerX = b.x + b.width / 2;
   let x = centerX > wa.x + wa.width / 2 ? b.x - pw - 12 : b.x + b.width + 12;
   let y = b.y - 8;
+  if (compact && dock) {
+    x = dock === 'right' ? wa.x + wa.width - pw : wa.x;
+    const below = b.y + b.height + 6;
+    y = below + ph <= wa.y + wa.height ? below : b.y - ph - 6;
+  }
   x = Math.max(wa.x, Math.min(x, wa.x + wa.width - pw));
   y = Math.max(wa.y, Math.min(y, wa.y + wa.height - ph));
   panel.setBounds({ x: Math.round(x), y: Math.round(y), width: pw, height: ph });
@@ -296,6 +382,7 @@ function snapshot() {
   return {
     theme,
     ballSize,
+    docked: !!dock,
     panelTransparency,
     native: nativeGlass,
     addr: state.addr,
@@ -410,11 +497,12 @@ function watchHoverPanel() {
 
 async function showPanel(hover) {
   if (drag || !panel || panel.isDestroyed() || panel.isVisible()) return;
+  tuck(false);
   placePanel();
   showBackdrop();
   if (hover) {
     panel.showInactive();
-    watchHoverPanel();
+    if (!dock) watchHoverPanel();
   } else {
     panel.show();
   }
@@ -482,6 +570,7 @@ function displayMenu() {
   ];
 }
 function showMenu() {
+  menuOpen = true;
   clearInterval(rotation);
   const menu = Menu.buildFromTemplate([
     ...displayMenu(),
@@ -508,7 +597,7 @@ function showMenu() {
       },
     },
   ]);
-  menu.once('menu-will-close', scheduleRotation);
+  menu.once('menu-will-close', () => { menuOpen = false; scheduleRotation(); });
   menu.popup({ window: ball && !ball.isDestroyed() ? ball : undefined });
 }
 
@@ -621,7 +710,12 @@ function registerIpc() {
     }
     if (compact) compactHeight = Math.ceil(height);
     else contentHeight = Math.ceil(height);
-    if (panel.isVisible()) {
+    if (pinPending && compact && dock) {
+      pinPending = false;
+      placePanel();
+      if (!panel.isVisible()) panel.showInactive();
+      if (!SELFTEST) refreshForPanel().then(broadcast);
+    } else if (panel.isVisible()) {
       placePanel();
       if (changed && !compact) showBackdrop();
     }
@@ -641,6 +735,7 @@ function registerIpc() {
     const dx = p.x - drag.cx;
     const dy = p.y - drag.cy;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) undockBall();
     drag.moved = true;
     moveBall(drag.x + dx, drag.y + dy);
     if (panel && !panel.isDestroyed() && panel.isVisible()) placePanel();
@@ -650,7 +745,7 @@ function registerIpc() {
     if (!drag) return;
     const moved = drag.moved;
     drag = null;
-    if (moved) savePosition();
+    if (moved) { settleBall(); savePosition(); }
     else togglePanel();
   });
 
@@ -658,7 +753,7 @@ function registerIpc() {
     if (!drag) return;
     const moved = drag.moved;
     drag = null;
-    if (moved) savePosition();
+    if (moved) { settleBall(); savePosition(); }
   });
 
   ipcMain.on('ball:menu', showMenu);
@@ -1158,6 +1253,46 @@ async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, 
   await delay(450);
   if (!panel.isVisible()) errors.push('单击展开的面板被自动收起');
   panel.hide();
+  const area = screen.getDisplayMatching(ball.getBounds()).workArea;
+  const originalMode = compact;
+  for (const side of ['right', 'left']) {
+    const right = side === 'right';
+    const edge = right ? area.x + area.width : area.x;
+    cursorPosition = () => ({ x: right ? edge - 12 : edge + 12, y: area.y + 65 });
+    moveBall(right ? edge - ballSize - 5 : edge + 5, area.y + 40);
+    settleBall();
+    await delay(700);
+    const shift = () => ball.webContents.executeJavaScript(
+      "new DOMMatrix(getComputedStyle(document.getElementById('ball')).transform).m41");
+    if (dock !== side || !tucked || Math.abs(await shift() - (right ? 1 : -1) * (ballSize - PEEK)) > 1)
+      errors.push('dock collapse ' + side);
+    if (!compact || !panel.isVisible() || hoverWatch) errors.push('贴边时未自动常驻简约卡片 ' + side);
+    await shoot('tucked-' + side, ball);
+    cursorPosition = () => ({x: right ? edge - 2 : edge + 2, y: area.y + 65});
+    await delay(300);
+    if (tucked || Math.abs(await shift()) > 1) errors.push('dock reveal ' + side);
+    await shoot('revealed-' + side, ball);
+    const card = panel.getBounds();
+    if (Math.abs(card.x + (right ? card.width : 0) - edge) > 2 || card.y < ball.getBounds().y + ballSize)
+      errors.push('dock card ' + side);
+    cursorPosition = () => center(panel);
+    await delay(700);
+    if (!panel.isVisible() || !tucked || panel.getBounds().x !== card.x)
+      errors.push('球体收起时卡片未保持贴边 ' + side);
+    cursorPosition = () => outside;
+    await delay(500);
+    if (!panel.isVisible() || !tucked) errors.push('鼠标移开后贴边卡片未常驻 ' + side);
+    moveBall(ball.getBounds().x, area.y + area.height - ballSize - 10);
+    placePanel();
+    const above = panel.getBounds();
+    if (above.y + above.height > ball.getBounds().y) errors.push('屏幕底部卡片遮挡悬浮球 ' + side);
+    undockBall();
+    moveBall(area.x + 100, area.y + 100);
+    settleBall();
+    await delay(200);
+    if (dock || tucked || panel.isVisible() || compact !== originalMode)
+      errors.push('拖离边缘后未恢复普通模式 ' + side);
+  }
   const result = {
     ok: errors.length === 0,
     errors,
@@ -1180,6 +1315,7 @@ async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, 
 
 async function start() {
   syncGlassAppearance();
+  if (owner && !SELFTEST) ballSize = require('./lib/settings').readSettings(config, owner)?.size ?? ballSize;
   createBall(SELFTEST);
   createPanel(SELFTEST && !nativePanelTest);
   registerIpc();
@@ -1191,6 +1327,12 @@ async function start() {
     if (!applyPluginSettings()) return;
     setInterval(applyPluginSettings, 1200);
   }
+  const restoreDock = () => {
+    if (!ball || ball.isDestroyed() || drag) return;
+    settleBall(dock);
+  };
+  screen.on('display-removed', restoreDock);
+  screen.on('display-metrics-changed', restoreDock);
   await refreshQuotas();
   broadcast();
   scheduleRotation();

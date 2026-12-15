@@ -5,6 +5,11 @@
   const pct = document.getElementById('pct');
   ring.style.strokeDasharray = String(CIRC);
 
+  window.floatball.onShift(x => {
+    ballEl.classList.toggle('tucked', x !== 0);
+    ballEl.style.transform = 'translateX(' + x + 'px)';
+  });
+
   let dragging = false;
   let raf = 0;
 

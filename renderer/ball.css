@@ -20,6 +20,7 @@ body,
   border-radius: 50%;
   position: relative;
   cursor: pointer;
+  transition: transform 180ms cubic-bezier(.2,.75,.3,1);
   color: var(--ink);
 }
 .ball:after {
@@ -73,7 +74,7 @@ body,
   display: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ring {
+  .ball, .ring {
     transition: none;
   }
 }
@@ -131,3 +132,6 @@ body,
   background: #087531;
   box-shadow: 0 0 0 1px #fff;
 }
+
+.ball.tucked :is(.label, #mode, #identity) { visibility: hidden; }
+.ball.tucked .track { stroke: var(--accent); }
