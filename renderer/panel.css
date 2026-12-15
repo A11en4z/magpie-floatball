@@ -328,7 +328,7 @@ footer {
   box-shadow: 0 0 0 1px #8888;
 }
 .pick [data-theme='1']:before {
-  background: #121318;
+  background: #040805;
 }
 
 .pick [aria-pressed='true'] {

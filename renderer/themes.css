@@ -20,24 +20,24 @@ body {
   --stroke: 6px;
 }
 body[data-i='1'] {
-  --ink: #f1f7ff;
-  --text: #e5ebf3;
-  --sub: #dae1eb;
-  --accent: #60e5cc;
-  --bright: #44bebf;
-  --aqua: #ab9eff;
-  --good: #6be6b7;
-  --signal: #51ebbb;
+  --ink: #b8ffca;
+  --text: #a4ecb6;
+  --sub: #96cea3;
+  --accent: #1eff5a;
+  --bright: #11bb40;
+  --aqua: #8afba6;
+  --good: #59f582;
+  --signal: #1eff5a;
   --red: #ff776d;
   --warn: #ffb284;
-  --track: #c1e2ff24;
-  --line: #9cbbce2f;
-  --shadow: 0 22px 60px -10px #03061099, inset 0 1px 1px #ecf5ff18;
-  --on: #ffffff20;
-  --wall: #f1fbff;
-  --back: #17191f;
-  --glow: #95fbff21;
-  --accentInk: #082b34;
+  --track: #b8ffca26;
+  --line: #b8ffca30;
+  --shadow: 0 22px 60px -10px #04080599, inset 0 1px 1px #b8ffca18;
+  --on: #1eff5a24;
+  --wall: #b8ffca;
+  --back: #040805;
+  --glow: #1eff5a21;
+  --accentInk: #040805;
   --stroke: 5px;
 }
 body {
@@ -53,6 +53,6 @@ body {
 body[data-i='1'] {
   --tile: rgba(0,0,0,0.15);
   --edge: rgba(255,255,255,.21);
-  --base: 13 15 19;
+  --base: 4 8 5;
   --lift: 0 2px 8px #0002;
 }
