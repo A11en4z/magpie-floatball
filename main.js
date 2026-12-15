@@ -665,8 +665,11 @@ function registerIpc() {
   });
   ipcMain.handle('accounts:switch', async (event, user) => {
     if (event.sender !== panel?.webContents || typeof user !== 'string') return;
-    const result = await accounts.select(user);
-    if (!result.error && !SELFTEST) refreshQuotas().then(broadcast);
+    const result = await accounts.select(user, async () => {
+      if (!event.sender.isDestroyed()) event.sender.send('accounts:restarting');
+      if (!SELFTEST) await require('./lib/restart-desktop').restartDesktop();
+    });
+    if (result.changed && !SELFTEST) refreshQuotas().then(broadcast);
     return result;
   });
   ipcMain.handle('quota:remaining', (event, remaining) =>
@@ -849,6 +852,8 @@ async function checkControls({evaluate, shoot, delay, errors}) {
   await delay(250);
   if (!await evaluate("!!document.querySelector('.account-option:last-child[aria-current=true]')"))
     errors.push('模拟切换登录失败');
+  if (!await evaluate("document.getElementById('account-status').textContent.includes('已重启')"))
+    errors.push('模拟重启提示异常');
   await shoot('switched', panel);
   await evaluate("window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))");
   if (!await evaluate("document.getElementById('accounts').hidden")) errors.push('账号下拉未收起');

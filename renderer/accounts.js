@@ -27,12 +27,13 @@ function setupAccountDropdown(resetTilt) {
       const info = document.createElement('span');
       const email = document.createElement('strong');
       email.textContent = account.user;
-      row.title = account.user;
+      row.title = account.active || !account.enabled ? account.user :
+        account.user + ' · 切换成功后自动重启 Codex';
       const plan = document.createElement('small');
       plan.textContent = 'ChatGPT ' + ({prolite:'Pro Lite', plus:'Plus', pro:'Pro'}[account.plan] || account.plan);
       info.append(email, plan);
       const action = document.createElement('span');
-      action.textContent = account.active ? '✓ 当前登录' : account.enabled ? '切换' : '不可用';
+      action.textContent = account.active ? '✓ 当前登录' : account.enabled ? '切换并重启' : '不可用';
       row.append(info, action);
       row.onclick = () => load(account.user);
       list.append(row);
@@ -51,7 +52,7 @@ function setupAccountDropdown(resetTilt) {
       if (result.error) feedback(result.error, true);
       else if (!result.accounts.length) feedback('请先在 Magpie 中添加 ChatGPT 账号。');
       else if (user) {
-        feedback('已切换登录');
+        feedback(result.restarted ? '已切换，Codex 已重启' : '已是当前账号');
         timer = setTimeout(close, 950);
       } else feedback();
     } catch {
@@ -70,6 +71,7 @@ function setupAccountDropdown(resetTilt) {
     if (!pending && (!list.childElementCount || Date.now() - updated > 10000)) load();
     else if (!pending) feedback();
   }
+  api.onCodexRestarting(() => feedback('账号已切换，正在重启 Codex…'));
   trigger.onclick = () => menu.hidden ? open() : close();
   api.onAccountDropdown(show => show ? open() : close());
   document.addEventListener('pointerdown', e => {
