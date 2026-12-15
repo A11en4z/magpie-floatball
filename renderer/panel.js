@@ -67,7 +67,7 @@
     bar.append(fill);
     return bar;
   }
-  function allowance(w, now, ring) {
+  function allowance(w, now) {
     const name = { '5 hours': '5 小时', '7 days': '7 天', Month: '月度' }[w.name] || w.name || '窗口';
     if (w.unlimited || !Number.isFinite(w.used)) {
       const row = el('div', 'plain');
@@ -83,7 +83,7 @@
     }
     const pct = Math.round(remaining ? (w.remaining ?? Math.max(0, 100 - w.used)) : w.used);
     const rel = fmtRel(w.resetsAt, now);
-    const row = el('div', ring ? 'dialunit' : 'bar' + (w.used >= 85 ? ' hot' : ''));
+    const row = el('div', 'bar' + (w.used >= 85 ? ' hot' : ''));
     const date = Date.parse(w.resetsAt);
     row.title = [
       w.name,
@@ -97,57 +97,29 @@
     ]
       .filter(Boolean)
       .join('\n');
-    if (ring) {
-      const dial = el('div', 'dial');
-      dial.style.setProperty('--val', Math.min(100, Math.max(0, pct)));
-      dial.style.setProperty('--tone', w.used >= 85 ? 'var(--accent)' : '#aa784e');
-      const number = el('span', '', pct);
-      number.append(el('sup', '', '%'));
-      dial.append(number);
-      row.append(el('label', '', name), dial, el('small', '', rel || '—'));
-    } else {
-      const track = meter(pct);
-      for (const pos of [w.marker, 100 * (1 - (date - now) / (1000 * w.period))]) {
-        if (pos > 0 && pos < 100) {
-          const tick = el('em');
-          tick.style.left = pos + '%';
-          track.append(tick);
-        }
+    const track = meter(pct);
+    for (const pos of [w.marker, 100 * (1 - (date - now) / (1000 * w.period))]) {
+      if (pos > 0 && pos < 100) {
+        const tick = el('em');
+        tick.style.left = pos + '%';
+        track.append(tick);
       }
-      row.append(el('span', '', name), track, el('b', '', pct + '%'), el('time', '', rel || '—'));
     }
+    row.append(el('span', '', name), track, el('b', '', pct + '%'), el('time', '', rel || '—'));
     return row;
   }
-  function account(q, now, ring) {
-    const card = el('div', 'pq-card ' + (ring ? 'dialrow' : 'q'));
+  function account(q, now) {
+    const card = el('div', 'pq-card q');
     const line = el('div', 'row');
     const name = q.name || q.provider;
     const plan = { prolite: 'Pro Lite', plus: 'Plus', pro: 'Pro' }[q.plan] || q.plan;
     const info = [name, plan, q.user].filter(Boolean).join(' · ');
     line.title = info;
     line.append(brand(name), el('b', '', name));
-    if (ring) {
-      const label = el('div', 'plan');
-      label.title = info;
-      label.append(line, el('span', '', plan || q.user || ''));
-      if (plan && q.user) label.append(el('span', '', q.user));
-      card.append(label);
-    } else {
-      if (plan) line.append(el('span', 'tag', plan));
-      if (q.user) line.append(el('small', '', q.user));
-      card.append(line);
-    }
-    const rings = el('div', 'rings');
-    for (const w of q.windows) {
-      const row = allowance(w, now, ring);
-      if (row.classList.contains('dialunit')) rings.append(row);
-      else card.append(row);
-    }
-    if (rings.childElementCount) {
-      if (rings.childElementCount < 3)
-        rings.classList.add(rings.childElementCount === 1 ? 'single' : 'double');
-      card.append(rings);
-    }
+    if (plan) line.append(el('span', 'tag', plan));
+    if (q.user) line.append(el('small', '', q.user));
+    card.append(line);
+    for (const w of q.windows) card.append(allowance(w, now));
     if (q.balance) {
       const bal = el('div', 'balance');
       bal.append(el('strong', '', q.balance));
@@ -171,16 +143,15 @@
       renderQuota(root, snap);
       measurePanel();
     };
-    const rings = snap.theme === 2;
     head.append(
       el('b', '', '套餐额度'),
       el('span', '', snap.quotas.length + ' 个账户'),
       el('span', 'grow'),
       mode,
     );
-    if (!rings) head.append(el('span', 'reset', '距重置'));
-    const list = el('div', rings ? 'dials' : 'stack');
-    for (const q of snap.quotas) list.append(account(q, snap.now, rings));
+    head.append(el('span', 'reset', '距重置'));
+    const list = el('div', 'stack');
+    for (const q of snap.quotas) list.append(account(q, snap.now));
     list.append(el('div', 'pq-foot'));
     root.append(head, list);
   }
@@ -385,7 +356,7 @@
   }
   for (const btn of themeButtons)
     btn.onclick = async () => {
-      if (!(await api.setTheme(+btn.dataset.theme))) $('foot').textContent = '主题保存失败';
+      if (!(await api.setTheme(+btn.dataset.theme))) $('foot').textContent = '外观保存失败';
     };
   for (const [id, key] of [
     ['refresh', 'sync'],

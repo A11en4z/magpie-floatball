@@ -54,9 +54,7 @@ nav {
 body.native {
   border-radius: 9px;
 }
-body.native[data-i='1'] {
-  background: radial-gradient(ellipse at 95% -8%, rgb(36 96 92 / calc(var(--tint) * 0.52)), transparent 51%), var(--glass);
-}
+
 body.fallback {
   background-color: var(--back);
 }
@@ -160,57 +158,7 @@ body.fallback {
   text-align: center;
   padding: 26px 0;
 }
-.dials {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-.dialrow {
-  display: flex;
-  padding: 8px 2px;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.plan {
-  min-width: 0;
-  flex: 1;
-}
-.plan .row {
-  gap: 5px;
-}
-.plan .row b {
-  max-width: calc(100% - 23px);
-  font-size: 14px;
-}
-.plan > span {
-  font-size: 11px;
-  display: block;
-  padding: 2px 0 0 23px;
-  color: var(--sub);
-}
-.rings {
-  display: grid;
-  grid-template-columns: repeat(3, 62px);
-  gap: 5px;
-  justify-content: end;
-}
-.rings.single {
-  grid-template-columns: 62px;
-}
-.rings.double {
-  grid-template-columns: repeat(2, 62px);
-}
-.dialunit label,
-.dialunit small {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 62px;
-}
-.dialrow > .extra,
-.dialrow > .err,
-.dialrow > .plain {
+.plain {
   flex-basis: 100%;
 }
 .dialrow .balance {
@@ -297,9 +245,7 @@ span.logo {
 [data-i='1'] .hub:before {
   border-radius: 17px;
 }
-[data-i='2'] .stage {
-  background: var(--tile);
-}
+
 #flowState {
   font-size: 11px;
 }
@@ -378,15 +324,13 @@ footer {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: linear-gradient(145deg, #e6fcff, #419bf8);
-  box-shadow: inset 0 0 0 1px #0001;
+  background: #fff;
+  box-shadow: 0 0 0 1px #8888;
 }
 .pick [data-theme='1']:before {
-  background: linear-gradient(145deg, #64eedb, #131936);
+  background: #121318;
 }
-.pick [data-theme='2']:before {
-  background: linear-gradient(145deg, #fff6cd, #e18b62);
-}
+
 .pick [aria-pressed='true'] {
   background: var(--on);
   color: var(--ink);
@@ -410,51 +354,6 @@ footer {
 [data-i='0'] .bar.hot b {
   color: #ab3c00;
 }
-[data-i='2'] .dial span {
-  font-size: 13px;
-}
-
-.pick [data-theme='3']:before {
-  background: linear-gradient(130deg, #777475, #161517 52%, #000);
-  box-shadow: 0 0 0 1px #8888;
-}
-.pick button { padding: 0 6px; }
-body[data-i='3'] .mono { filter: invert(1) brightness(1.5); }
-body[data-i='3'] nav {
-  background: #05050554;
-  box-shadow: inset 0 0 0 1px #ffffff15;
-}
-body[data-i='3'] nav .on,body[data-i='3'] .pick [aria-pressed=true] {
-  background: linear-gradient(158deg,#ffffff30,#ffffff0d);
-  box-shadow: inset 0 1px 0 #ffffff33, 0 1px 4px #0003;
-}
-body[data-i='3'] .q,body[data-i='3'] .box,body[data-i='3'] .stage {
-  border-color: #ffffff18;
-  background: linear-gradient(110deg,#ffffff08,transparent 58%), var(--tile);
-  box-shadow: inset 0 1px 0 #ffffff08;
-}
-body[data-i='3'] .row .tag {background:#ffffff14}
-body[data-i='3'] .track i {background:linear-gradient(90deg,#908c90,#faf7f2)}
-body[data-i='3'] .hot i {background:linear-gradient(90deg,#9d7c59,#f4ca94)}
-body[data-i='3'] .bar.hot b {color:#ffd9ac}
-body[data-i='3'] .hub {background:linear-gradient(145deg,#fffefa,#b8b4b1);box-shadow:0 2px 15px #0007}
-
-body[data-i='0'] .q {
-  background:linear-gradient(100deg,#ffffff11,#ffffff20),var(--tile);
-}
-body[data-i='0'] .bar b,body[data-i='0'] .bar time,
-body[data-i='2'] .dialunit,body[data-i='2'] .cash,
-body[data-i='2'] .balance {
-  text-shadow: 0 0 4px #fffc,0 1px 1px #fff8;
-}
-body[data-i='2'] .dial {
-  border-radius:50%;
-  background: radial-gradient(#fff5de5c 42%,transparent 66%);
-}
-body:is([data-i='1'],[data-i='3']) .bar {
-  text-shadow:0 1px 3px #0009;
-}
-
 #summary, #live, .compact :is(nav, .view, footer, #open, #refresh) { display: none; }
 .actions #mode {
   width: 44px;
@@ -512,3 +411,15 @@ body:is([data-i='1'],[data-i='3']) .bar {
 }
 #today > div + div { border-left: 1px solid var(--line); }
 #today b { display: block; font-size: 14px; letter-spacing: -0.3px; line-height: 1.2; }
+
+body.panel {
+  backdrop-filter: blur(16px);
+  background-image: var(--glass);
+}
+.panel :is(.pq-card, .box, .stage) {
+  background: var(--tile);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--edge);
+  border-radius: var(--inner);
+  box-shadow: var(--lift);
+}

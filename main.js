@@ -9,17 +9,18 @@ if (SELFTEST) app.setPath('userData', path.join(__dirname, 'AIWorkSpace', 'test-
 const nativeGlass =
   !SELFTEST && process.platform === 'win32' && Number(require('node:os').release().split('.')[2]) >= 22621;
 const themeFile = path.join(app.getPath('userData'), 'theme.json');
-const validTheme = (value) => [0, 1, 2, 3].includes(value);
+const validTheme = (value) => [0, 1].includes(value);
 function loadTheme() {
   try {
     const { theme } = JSON.parse(fs.readFileSync(themeFile, 'utf8'));
+    if (theme === 3) return 1;
     if (validTheme(theme)) return theme;
   } catch {}
   return 0;
 }
 let theme = SELFTEST ? 0 : loadTheme();
 function syncGlassAppearance() {
-  if (nativeGlass) nativeTheme.themeSource = theme === 1 || theme === 3 ? 'dark' : 'light';
+  if (nativeGlass) nativeTheme.themeSource = theme === 1 ? 'dark' : 'light';
 }
 function selectTheme(id) {
   if (!validTheme(id)) return false;
@@ -447,8 +448,8 @@ function showMenu() {
     ...displayMenu(),
     { type: 'separator' },
     {
-      label: '主题',
-      submenu: ['湖光', '极夜', '云杏', '墨纱'].map((label, id) => ({
+      label: '外观',
+      submenu: ['白色', '黑色'].map((label, id) => ({
         label,
         type: 'radio',
         checked: id === theme,
@@ -649,19 +650,19 @@ async function runSelftest() {
       errors.push('面板高度不足 ' + page);
   }
 
-  for (const id of [1, 2, 3, 0]) {
+  for (const id of [1, 0]) {
     await evaluate('document.querySelectorAll("[data-theme]")[' + id + '].click()');
     await delay(180);
     placePanel();
     await delay(150);
     const value = await evaluate('document.body.dataset.i');
-    if (id === 3) {
+    if (id === 1) {
       for (const page of ['usage','route','quota']) {
         await evaluate(`document.querySelector('[data-page="${page}"]').click()`);
         await delay(160);
         placePanel();
         await delay(180);
-        await shoot('ink-'+page,panel);
+        await shoot('black-'+page,panel);
       }
     }
     const ballValue = await ball.webContents.executeJavaScript('document.body.dataset.i');
@@ -673,6 +674,13 @@ async function runSelftest() {
     )
       errors.push('主题横向溢出 ' + id);
     await shoot('theme-' + id, panel);
+    await evaluate(`document.documentElement.style.background =
+      'radial-gradient(circle at 25% 30%, #ff0055 20%, transparent 21%), linear-gradient(45deg, #00f 35%, #ffea00 35%, #00dfce 75%)';
+      document.body.classList.remove('fallback');`);
+    await delay(180);
+    await shoot('color-' + id, panel);
+    await evaluate("document.documentElement.style.background = ''; document.body.classList.add('fallback');");
+
     await shoot('orb-' + id, ball);
     await evaluate("document.getElementById('mode').click()");
     await delay(120);

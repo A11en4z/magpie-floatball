@@ -45,13 +45,7 @@ body,
 [data-i='1'] .ball:after {
   opacity: 0.15;
 }
-[data-i='2'] .ball {
-  background: radial-gradient(circle at 36% 20%, #fff9edf7, #ffe9d1eb 65%, #eac2a0);
-  box-shadow:
-    inset 0 0 0 1px #fff9,
-    0 1px 2px #94483160,
-    inset 0 -3px 7px #a1542529;
-}
+
 .ball svg {
   position: absolute;
   width: 100%;
@@ -85,9 +79,7 @@ body,
   margin-left: calc(var(--ball-size, 64px) * 0.01);
   letter-spacing: 0;
 }
-[data-i='2'] .label {
-  font-family: Georgia;
-}
+
 .none sup {
   display: none;
 }
@@ -97,13 +89,6 @@ body,
   }
 }
 
-[data-i='3'] .ball {
-  background: var(--weave), linear-gradient(135deg,#454244 0%,#161518 35%,#070709 66%,#282628 90%);
-  box-shadow: inset 0 1px 2px #fff7,inset 0 -1px 2px #fff3,0 1px 3px #0009;
-}
-[data-i='3'] .ball:after { opacity:.2;transform:rotate(-30deg) }
-[data-i='3'] .ring {stroke-width:2.6;stroke:#f0eae2}
-[data-i='3'] .label {font-weight:550}
 .ball { font-size: var(--ball-size, 64px); }
 .label { transform: translateY(-22%); font-variant-numeric: tabular-nums; }
 #mode {
@@ -140,4 +125,10 @@ body,
   background: #1553ad;
   border-radius: 1em;
   box-shadow: 0 0 0 1px white;
+}
+
+body .ball, body[data-i='1'] .ball {
+  background: linear-gradient(150deg, #ffffff24, transparent 55%), rgb(var(--base) / .86);
+  backdrop-filter: blur(16px);
+  box-shadow: inset 0 0 0 1px var(--edge), 0 1px 3px #0004;
 }

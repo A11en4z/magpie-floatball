@@ -1,32 +1,28 @@
 body {
-  --ink: #132b48;
-  --text: #455e7b;
-  --sub: #556d88;
-  --accent: #1368db;
+  --ink: #10141b;
+  --text: #232d3a;
+  --sub: #334050;
+  --accent: #064ea4;
   --bright: #419bf8;
   --aqua: #17a7bd;
-  --good: #008664;
+  --good: #006147;
   --signal: #0ab78a;
   --warn: #ca5c20;
   --red: #ee5040;
   --track: #bbcfe687;
-  --edge: #ffffffb0;
   --line: #718ba82e;
-  --tile: #ffffff83;
-  --radius: 30px;
-  --inner: 18px;
   --shadow: 0 22px 48px -13px #1f4a7f44, 0 5px 9px #284b7f0c, inset 0 1px 1px #fff;
   --on: #fff;
   --wall: #173854;
-  --back: #edf6ff;
+  --back: #f7f8fb;
   --glow: #ffffff9c;
   --accentInk: white;
   --stroke: 6px;
 }
 body[data-i='1'] {
   --ink: #f1f7ff;
-  --text: #c3cde4;
-  --sub: #a2b2cc;
+  --text: #e5ebf3;
+  --sub: #dae1eb;
   --accent: #60e5cc;
   --bright: #44bebf;
   --aqua: #ab9eff;
@@ -35,108 +31,28 @@ body[data-i='1'] {
   --red: #ff776d;
   --warn: #ffb284;
   --track: #c1e2ff24;
-  --edge: #acd8ff3d;
   --line: #9cbbce2f;
-  --tile: #94b6e210;
-  --radius: 22px;
-  --inner: 13px;
   --shadow: 0 22px 60px -10px #03061099, inset 0 1px 1px #ecf5ff18;
-  --on: #214a51;
+  --on: #ffffff20;
   --wall: #f1fbff;
-  --back: #19263e;
+  --back: #17191f;
   --glow: #95fbff21;
   --accentInk: #082b34;
   --stroke: 5px;
 }
-body[data-i='2'] {
-  --ink: #442d28;
-  --text: #72554b;
-  --sub: #886856;
-  --accent: #b94728;
-  --bright: #eb7746;
-  --aqua: #bd8432;
-  --good: #457057;
-  --signal: #49ab78;
-  --warn: #bc4217;
-  --red: #df4146;
-  --track: #d7bc9e55;
-  --edge: #fff7e7e0;
-  --line: #99765739;
-  --tile: #fae7d7a1;
-  --radius: 26px;
-  --inner: 15px;
-  --shadow: 0 16px 44px -10px #7d36233d, 0 1px 4px #3b271126;
-  --on: #fffaf4;
-  --wall: #562b1a;
-  --back: #fff8ed;
-  --glow: #fff9;
-  --stroke: 6px;
-}
-
-/* Only the tint and card surfaces fade. Text and indicators stay opaque. */
 body {
-  --tint: 0.15;
-  --glass: linear-gradient(
-    140deg,
-    rgb(var(--light) / calc(var(--tint) * 1.28)),
-    rgb(var(--middle) / calc(var(--tint) * 0.78)) 58%,
-    rgb(var(--base) / var(--tint))
-  );
-}
-body[data-i='0'] {
-  --light: 248 253 255;
-  --middle: 157 207 255;
-  --base: 208 235 255;
-  --tile: rgb(255 255 255 / calc(var(--tint) * 0.66));
-  --text: #233e59;
-  --sub: #344f6b;
-  --accent: #0751ac;
-  --edge: #ffffff83;
+  --radius: 16px;
+  --inner: 13px;
+  --tint: .15;
+  --tile: rgba(255,255,255,0.15);
+  --edge: rgba(255,255,255,.68);
+  --base: 249 250 252;
+  --glass: linear-gradient(135deg, rgb(var(--base) / calc(.80 + .20 * var(--tint))), rgb(var(--base) / calc(.74 + .26 * var(--tint))));
+  --lift: 0 2px 8px #1423360c, 0 0 0 1px #1823340a;
 }
 body[data-i='1'] {
-  --light: 21 48 74;
-  --middle: 8 17 43;
-  --base: 20 22 53;
-  --tile: rgb(159 197 255 / calc(var(--tint) * 0.22));
-  --edge: #afd8ff38;
-  --text: #e2ecfb;
-  --sub: #d3def0;
-}
-body[data-i='2'] {
-  --light: 255 247 225;
-  --middle: 255 194 144;
-  --base: 255 222 188;
-  --tile: rgb(255 246 231 / calc(var(--tint) * 0.62));
-  --text: #543429;
-  --sub: #5b3a2b;
-  --edge: #fff7e382;
-}
-
-body[data-i='3'] {
-  --ink: #faf9f7;
-  --text: #eceae9;
-  --sub: #d1cdcd;
-  --accent: #faf6ee;
-  --bright: #a59f9b;
-  --aqua: #d1c6b8;
-  --good: #afe7c9;
-  --signal: #8adcb3;
-  --warn: #f4ca94;
-  --red: #ff988d;
-  --track: #ffffff29;
-  --edge: #ffffff29;
-  --line: #ffffff26;
-  --tile: #0c0b0c38;
-  --radius: 21px;
-  --inner: 13px;
-  --on: #ffffff19;
-  --back: #151416;
-  --glow: #ffffff26;
-  --accentInk: #141316;
-  --stroke: 4px;
-  --weave: repeating-linear-gradient(117deg, #ffffff08 0 0.6px, transparent 0.8px 3px),
-           repeating-linear-gradient(63deg, #00000012 0 0.7px, transparent 0.9px 3px);
-  --glass: var(--weave),
-    linear-gradient(123deg, transparent 3%, #fff4ee0e 17%, transparent 33%, #00000026 59%, #fff5e909 86%, transparent),
-    linear-gradient(144deg, rgb(6 6 7 / calc(var(--tint) + 0.22)), rgb(0 0 0 / calc(var(--tint) + 0.36)) 64%, rgb(8 7 9 / calc(var(--tint) + 0.24)));
+  --tile: rgba(0,0,0,0.15);
+  --edge: rgba(255,255,255,.21);
+  --base: 13 15 19;
+  --lift: 0 2px 8px #0002;
 }

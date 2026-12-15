@@ -104,20 +104,7 @@ nav .on {
   border-bottom: 2px solid var(--accent);
   box-shadow: none;
 }
-[data-i='2'] nav {
-  background: none;
-  gap: 6px;
-  padding: 0;
-  height: 36px;
-}
-[data-i='2'] nav button {
-  border: 1px solid var(--line);
-  border-radius: 24px;
-}
-[data-i='2'] nav .on {
-  background: var(--ink);
-  color: var(--back);
-}
+
 section {
   display: flex;
   flex-direction: column;
@@ -225,49 +212,7 @@ section {
 .bar.hot b {
   color: var(--warn);
 }
-[data-i='1'] .q {
-  border: none;
-  background: none;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  padding: 9px 3px 10px;
-}
-[data-i='1'] .bar {
-  margin-top: 5px;
-}
-[data-i='1'] .stack {
-  gap: 3px;
-}
-[data-i='1'] .track {
-  mask: repeating-linear-gradient(to right, #000 0 5px, transparent 5px 7px);
-  border-radius: 0;
-}
-[data-i='2'] .q {
-  border: 0;
-  border-radius: 0;
-  background: none;
-  padding: 10px 8px;
-  border-bottom: 1px solid var(--line);
-}
-[data-i='2'] .stack {
-  gap: 2px;
-}
-[data-i='2'] .q:last-child,
-[data-i='1'] .q:last-child {
-  border: none;
-}
-[data-i='2'] .row b {
-  font: 600 16px Georgia;
-}
-[data-i='2'] .bar {
-  height: 22px;
-}
-[data-i='2'] .track i {
-  background: var(--accent);
-}
-[data-i='2'] .bar:not(.hot) .track i {
-  background: #b38151;
-}
+
 footer {
   height: 42px;
   border-top: 1px solid var(--line);
@@ -329,9 +274,7 @@ footer button {
 .total div:first-child b {
   color: var(--accent);
 }
-[data-i='2'] .total b {
-  font: normal 22px Georgia;
-}
+
 .chart {
   margin: 13px 0 4px;
   width: 100%;
@@ -509,73 +452,4 @@ footer button {
 .group .logo {
   width: 16px;
   height: 16px;
-}
-.dials {
-  display: grid;
-  grid-auto-rows: auto;
-}
-.dialrow {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  border-bottom: 1px solid var(--line);
-  padding: 0 4px;
-}
-.dialrow:last-child {
-  border: none;
-}
-.plan > span {
-  font-size: 12px;
-  display: block;
-  padding: 3px 0 0 25px;
-  color: var(--sub);
-}
-.dialunit {
-  width: 62px;
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--text);
-}
-.dialunit small {
-  font-size: 10.5px;
-  color: var(--sub);
-}
-.dial {
-  position: relative;
-  width: 43px;
-  height: 43px;
-  display: grid;
-  place-items: center;
-}
-.dial:before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(var(--tone) calc(var(--val) * 1%), var(--track) 0);
-  mask: radial-gradient(transparent 54%, black 57%);
-}
-.dial span {
-  font-weight: 600;
-  font-size: 14px;
-  color: var(--ink);
-}
-.dial sup {
-  font-size: 9px;
-  vertical-align: 2px;
-}
-.cash {
-  font: 21px Georgia;
-  text-align: right;
-  margin-right: 7px;
-}
-.cash small {
-  font:
-    11px 'Segoe UI',
-    'Microsoft YaHei UI';
-  display: block;
-  color: var(--sub);
-  margin-top: 4px;
 }
