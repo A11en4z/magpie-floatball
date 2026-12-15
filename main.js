@@ -1,0 +1,869 @@
+'use strict';
+const { app, BaseWindow, BrowserWindow, Menu, ipcMain, screen, nativeTheme } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const magpie = require('./lib/magpie');
+
+const SELFTEST = process.argv.includes('--selftest');
+if (SELFTEST) app.setPath('userData', path.join(__dirname, 'AIWorkSpace', 'test-profile'));
+const nativeGlass =
+  !SELFTEST && process.platform === 'win32' && Number(require('node:os').release().split('.')[2]) >= 22621;
+const themeFile = path.join(app.getPath('userData'), 'theme.json');
+const validTheme = (value) => [0, 1, 2, 3].includes(value);
+function loadTheme() {
+  try {
+    const { theme } = JSON.parse(fs.readFileSync(themeFile, 'utf8'));
+    if (validTheme(theme)) return theme;
+  } catch {}
+  return 0;
+}
+let theme = SELFTEST ? 0 : loadTheme();
+function syncGlassAppearance() {
+  if (nativeGlass) nativeTheme.themeSource = theme === 1 || theme === 3 ? 'dark' : 'light';
+}
+function selectTheme(id) {
+  if (!validTheme(id)) return false;
+  if (!SELFTEST) {
+    try {
+      fs.mkdirSync(path.dirname(themeFile), { recursive: true });
+      fs.writeFileSync(themeFile + '.tmp', JSON.stringify({ theme: id }));
+      fs.renameSync(themeFile + '.tmp', themeFile);
+    } catch {
+      return false;
+    }
+  }
+  theme = id;
+  syncGlassAppearance();
+  broadcast();
+  return true;
+}
+
+let ballSize = 64;
+const PANEL_W = 400;
+const PANEL_H = 720;
+const owner = Number(process.argv.find((a) => a.startsWith('--magpie-owner='))?.split('=')[1]);
+const config = path.join(require('node:os').homedir(), '.config', 'magpie');
+let pollMs = 60000;
+let pollTimer;
+let opacity = 1;
+let panelTransparency = 85;
+
+function applyPluginSettings() {
+  const { readSettings } = require('./lib/settings');
+  const settings = readSettings(config, owner);
+  if (!settings) {
+    app.isQuitting = true;
+    app.quit();
+    return false;
+  }
+  if (ballSize !== settings.size) {
+    ballSize = settings.size;
+    resizeWindow(ball, ballSize, ballSize);
+    broadcast();
+    if (panel.isVisible()) placePanel();
+  }
+  if (settings.opacity !== opacity) {
+    opacity = settings.opacity;
+    ball.setOpacity(opacity);
+  }
+  if (settings.panelTransparency !== panelTransparency) {
+    panelTransparency = settings.panelTransparency;
+    syncBackdrop();
+    broadcast();
+  }
+  if (settings.pollMs !== pollMs) {
+    pollMs = settings.pollMs;
+    if (pollTimer) scheduleTick();
+  }
+  return true;
+}
+
+function scheduleTick() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    pollTimer = null;
+    try {
+      await tick();
+    } finally {
+      scheduleTick();
+    }
+  }, pollMs);
+}
+const GROUPS_MS = 5 * 60 * 1000;
+
+let ball = null;
+let panel = null;
+let contentHeight = PANEL_H;
+let compact = false;
+let drag = null;
+
+const state = {
+  addr: magpie.gatewayAddr(),
+  quotas: [],
+  usage: { today: null, d7: null, d30: null },
+  groups: [],
+  errors: { quotas: '', usage: '', groups: '' },
+  fetchedAt: { quotas: 0, usage: 0, groups: 0 },
+};
+
+const webPrefs = (offscreen) => ({
+  preload: path.join(__dirname, 'preload.js'),
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+  offscreen: !!offscreen,
+});
+
+function posFile() {
+  return path.join(app.getPath('userData'), 'position.json');
+}
+
+function loadPosition() {
+  try {
+    const j = JSON.parse(fs.readFileSync(posFile(), 'utf8'));
+    if (Number.isFinite(j.x) && Number.isFinite(j.y)) return j;
+  } catch (_) {}
+  return null;
+}
+
+function savePosition() {
+  if (SELFTEST || !ball || ball.isDestroyed()) return;
+  try {
+    const [x, y] = ball.getPosition();
+    fs.mkdirSync(path.dirname(posFile()), { recursive: true });
+    fs.writeFileSync(posFile(), JSON.stringify({ x, y }));
+  } catch (_) {}
+}
+
+function createBall(offscreen) {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const saved = SELFTEST ? null : loadPosition();
+  const area = saved ? screen.getDisplayNearestPoint(saved).workArea : wa;
+  const x = saved
+    ? Math.max(area.x, Math.min(saved.x, area.x + area.width - 80))
+    : wa.x + wa.width - ballSize - 24;
+  const y = saved
+    ? Math.max(area.y, Math.min(saved.y, area.y + area.height - 80))
+    : wa.y + Math.round(wa.height * 0.62);
+  ball = new BrowserWindow({
+    width: ballSize,
+    height: ballSize,
+    x,
+    y,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: !offscreen,
+    backgroundColor: '#00000000',
+    webPreferences: webPrefs(offscreen),
+  });
+  ball.setAlwaysOnTop(true, 'screen-saver');
+  ball.loadFile(path.join(__dirname, 'renderer', 'ball.html'));
+  ball.on('closed', () => {
+    ball = null;
+  });
+}
+
+// The native material sits behind the content so its opacity cannot fade labels or controls.
+let backdrop;
+function syncBackdrop() {
+  if (!backdrop || backdrop.isDestroyed() || !panel || panel.isDestroyed()) return;
+  backdrop.setBounds(panel.getBounds());
+  const amount = Math.max(0, (panelTransparency - 50) / 45);
+  backdrop.setOpacity(1 - 0.20 * amount);
+}
+function showBackdrop() {
+  if (!backdrop || backdrop.isDestroyed()) return;
+  syncBackdrop();
+  backdrop.showInactive();
+}
+function createPanel(offscreen) {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const h = Math.min(PANEL_H, wa.height - 24);
+  if (nativeGlass) {
+    backdrop = new BaseWindow({
+      width: PANEL_W, height: h, show: false, frame: false, focusable: false, skipTaskbar: true,
+      alwaysOnTop: true, backgroundMaterial: 'acrylic', backgroundColor: '#00000000',
+    });
+    backdrop.setIgnoreMouseEvents(true);
+    backdrop.setAlwaysOnTop(true, 'screen-saver');
+  }
+  panel = new BrowserWindow({
+    width: PANEL_W,
+    height: h,
+    parent: backdrop,
+    x: wa.x + wa.width - PANEL_W - 24,
+    y: wa.y + 24,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: webPrefs(offscreen),
+  });
+  panel.setAlwaysOnTop(true, 'screen-saver');
+  panel.on('move', syncBackdrop);
+  panel.on('resize', syncBackdrop);
+  panel.on('hide', () => { if (backdrop && !backdrop.isDestroyed()) backdrop.hide(); });
+  panel.on('show', syncRoutes);
+  panel.on('hide', stopHoverWatch);
+  panel.on('closed', stopHoverWatch);
+  panel.on('hide', syncRoutes);
+  panel.on('closed', () => {
+    stopRoutes?.();
+    stopRoutes = null;
+  });
+  panel.loadFile(path.join(__dirname, 'renderer', 'panel.html'));
+  panel.on('close', (e) => {
+    if (!app.isQuitting) {
+      e.preventDefault();
+      panel.hide();
+    }
+  });
+  panel.on('closed', () => {
+    if (backdrop && !backdrop.isDestroyed()) backdrop.destroy();
+    backdrop = null;
+    panel = null;
+  });
+}
+
+function resizeWindow(win, width, height) {
+  win.setResizable(true);
+  win.setSize(width, height);
+  win.setResizable(false);
+}
+
+// Fractional DPI can round a window's reported bounds outward on every move.
+// Always use the configured size, never the rounded size of the previous frame.
+function moveBall(x, y) {
+  ball.setBounds({ x, y, width: ballSize, height: ballSize });
+}
+
+function placePanel() {
+  if (!ball || !panel || ball.isDestroyed() || panel.isDestroyed()) return;
+  const b = ball.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const pw = compact ? 320 : PANEL_W;
+  const ph = compact ? 180 : Math.min(PANEL_H, wa.height - 24, Math.max(160, contentHeight));
+  const [width, height] = panel.getSize();
+  if (Math.abs(width - pw) > 2 || Math.abs(height - ph) > 3) resizeWindow(panel, pw, ph);
+  const centerX = b.x + b.width / 2;
+  let x = centerX > wa.x + wa.width / 2 ? b.x - pw - 12 : b.x + b.width + 12;
+  let y = b.y - 8;
+  x = Math.max(wa.x, Math.min(x, wa.x + wa.width - pw));
+  y = Math.max(wa.y, Math.min(y, wa.y + wa.height - ph));
+  panel.setBounds({ x: Math.round(x), y: Math.round(y), width: pw, height: ph });
+}
+
+function snapshot() {
+  return {
+    theme,
+    ballSize,
+    panelTransparency,
+    native: nativeGlass,
+    addr: state.addr,
+    display: currentReading(),
+    quotas: state.quotas,
+    usage: state.usage,
+    groups: state.groups,
+    errors: state.errors,
+    fetchedAt: state.fetchedAt,
+    now: Date.now(),
+  };
+}
+
+function broadcast() {
+  const snap = snapshot();
+  for (const w of [ball, panel]) {
+    if (w && !w.isDestroyed()) w.webContents.send('snapshot', snap);
+  }
+}
+
+const errText = (e) => String((e && e.message) || e || '未知错误').slice(0, 200);
+
+async function refreshQuotas() {
+  try {
+    state.quotas = await magpie.fetchQuotas();
+    state.errors.quotas = '';
+  } catch (e) {
+    state.errors.quotas = errText(e);
+  }
+  state.fetchedAt.quotas = Date.now();
+}
+
+async function refreshUsage() {
+  const periods = [
+    ['today', 'today'],
+    ['d7', '7d'],
+    ['d30', '30d'],
+  ];
+  let failed = '';
+  for (const [key, period] of periods) {
+    try {
+      state.usage[key] = await magpie.fetchUsage(period);
+    } catch (e) {
+      failed = errText(e);
+      state.usage[key] = null;
+    }
+  }
+  state.errors.usage = failed;
+  state.fetchedAt.usage = Date.now();
+}
+
+async function refreshGroups() {
+  const r = await magpie.runGroups();
+  state.groups = r.groups;
+  state.errors.groups = r.ok ? '' : r.error;
+  state.fetchedAt.groups = Date.now();
+}
+
+async function refreshForPanel() {
+  const jobs = [refreshUsage()];
+  if (!state.groups.length || Date.now() - state.fetchedAt.groups > GROUPS_MS) jobs.push(refreshGroups());
+  if (Date.now() - state.fetchedAt.quotas > 30000) jobs.push(refreshQuotas());
+  await Promise.all(jobs);
+}
+
+async function refreshAll() {
+  await Promise.all([refreshQuotas(), refreshUsage(), refreshGroups()]);
+}
+
+async function togglePanel() {
+  if (!panel || panel.isDestroyed()) return;
+  if (panel.isVisible()) {
+    panel.hide();
+    return;
+  }
+  return showPanel(false);
+}
+
+const LEAVE_DELAY_MS = 250;
+let hoverWatch;
+let cursorPosition = () => screen.getCursorScreenPoint();
+
+function stopHoverWatch() {
+  clearInterval(hoverWatch);
+  hoverWatch = undefined;
+}
+
+function containsPoint(win, point) {
+  if (!win || win.isDestroyed()) return false;
+  const { x, y, width, height } = win.getBounds();
+  return point.x >= x && point.x < x + width && point.y >= y && point.y < y + height;
+}
+
+function watchHoverPanel() {
+  stopHoverWatch();
+  let leftAt = null;
+  // Both native windows use screen coordinates. Allow time to cross the gap between them.
+  hoverWatch = setInterval(() => {
+    const point = cursorPosition();
+    if (drag || containsPoint(ball, point) || containsPoint(panel, point)) {
+      leftAt = null;
+      return;
+    }
+    const now = performance.now();
+    leftAt ??= now;
+    if (now - leftAt >= LEAVE_DELAY_MS) panel.hide();
+  }, 50);
+}
+
+async function showPanel(hover) {
+  if (drag || !panel || panel.isDestroyed() || panel.isVisible()) return;
+  placePanel();
+  showBackdrop();
+  if (hover) {
+    panel.showInactive();
+    watchHoverPanel();
+  } else {
+    panel.show();
+  }
+  await refreshForPanel();
+  broadcast();
+}
+
+const { plans, reading, cycle } = require('./lib/display');
+const displayFile = path.join(app.getPath('userData'), 'display.json');
+let prefs = {};
+if (!SELFTEST) {
+  try { prefs = JSON.parse(fs.readFileSync(displayFile, 'utf8')) || {}; } catch {}
+}
+let cursor, rotation;
+function currentReading() {
+  return reading(plans(state.quotas), prefs, cursor);
+}
+function scheduleRotation() {
+  clearInterval(rotation);
+  if (!prefs.fixed && !SELFTEST) rotation = setInterval(() => advance(1), 5000);
+}
+function configure(change) {
+  const next = {...prefs, ...change};
+  if (!SELFTEST) {
+    try {
+      fs.mkdirSync(path.dirname(displayFile), {recursive:true});
+      fs.writeFileSync(displayFile + '.tmp', JSON.stringify(next));
+      fs.renameSync(displayFile + '.tmp', displayFile);
+    } catch {
+      require('electron').dialog.showErrorBox('悬浮球', '无法保存显示设置，请检查配置目录写入权限。');
+      return;
+    }
+  }
+  cursor = currentReading().key;
+  prefs = next;
+  scheduleRotation();
+  broadcast();
+}
+function advance(direction) {
+  const list = plans(state.quotas);
+  if (list.length < 2) return;
+  const index = list.findIndex(p => p.key === reading(list, prefs, cursor).key);
+  const key = list[(Math.max(0,index) + direction + list.length) % list.length].key;
+  if (prefs.fixed) return configure({fixed:key});
+  cursor = key;
+  ball?.webContents.send('snapshot', snapshot());
+}
+function displayMenu() {
+  const list = plans(state.quotas);
+  const active = reading(list, prefs, cursor);
+  const radio = (label, checked, click) => ({label:label.replaceAll('&','&&'), type:'radio', checked, click});
+  return [
+    {label:active.title.replaceAll('&','&&'), enabled:false},
+    {label:'额度显示', submenu:[false,true].map(remaining =>
+      radio(remaining ? '剩余' : '已用', !!prefs.remaining === remaining, () => configure({remaining})))},
+    {label:'显示套餐', submenu:[
+      radio('全部轮播（每 5 秒）', !prefs.fixed, () => configure({fixed:null})),
+      ...list.map(p => radio(p.label, prefs.fixed === p.key, () => configure({fixed:p.key})))
+    ]},
+  ];
+}
+function showMenu() {
+  clearInterval(rotation);
+  const menu = Menu.buildFromTemplate([
+    ...displayMenu(),
+    { type: 'separator' },
+    {
+      label: '主题',
+      submenu: ['湖光', '极夜', '云杏', '墨纱'].map((label, id) => ({
+        label,
+        type: 'radio',
+        checked: id === theme,
+        click: () => selectTheme(id),
+      })),
+    },
+    {
+      label: '立即刷新',
+      click: () => {
+        refreshAll().then(broadcast);
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出悬浮球',
+      click: () => {
+        app.isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  menu.once('menu-will-close', scheduleRotation);
+  menu.popup({ window: ball && !ball.isDestroyed() ? ball : undefined });
+}
+
+let watchingRoutes = false;
+let stopRoutes;
+function syncRoutes() {
+  if (!panel || panel.isDestroyed()) return;
+  if (!watchingRoutes || !panel.isVisible()) {
+    stopRoutes?.();
+    stopRoutes = null;
+    panel.webContents.send('routes:data', { stop: true });
+  } else if (!stopRoutes) {
+    stopRoutes = require('./lib/routes').subscribe(magpie.baseUrl(), (data) => {
+      if (panel && !panel.isDestroyed()) panel.webContents.send('routes:data', data);
+    });
+  }
+}
+
+function registerIpc() {
+  ipcMain.handle('theme:set', (event, id) => event.sender === panel?.webContents && selectTheme(id));
+  ipcMain.on('routes:watch', (event, on) => {
+    if (event.sender !== panel?.webContents) return;
+    watchingRoutes = on === true;
+    syncRoutes();
+  });
+
+  ipcMain.on('panel:rendered', (event, height, mini) => {
+    if (event.sender !== panel?.webContents || !Number.isFinite(height)) return;
+    compact = mini === true;
+    if (!compact) contentHeight = Math.ceil(height);
+    if (panel.isVisible()) placePanel();
+  });
+  ipcMain.handle('snapshot:get', () => snapshot());
+
+  ipcMain.on('ball:drag-start', () => {
+    if (!ball || ball.isDestroyed()) return;
+    const p = screen.getCursorScreenPoint();
+    const [x, y] = ball.getPosition();
+    drag = { cx: p.x, cy: p.y, x, y, moved: false };
+  });
+
+  ipcMain.on('ball:drag-move', () => {
+    if (!drag || !ball || ball.isDestroyed()) return;
+    const p = screen.getCursorScreenPoint();
+    const dx = p.x - drag.cx;
+    const dy = p.y - drag.cy;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    moveBall(drag.x + dx, drag.y + dy);
+    if (panel && !panel.isDestroyed() && panel.isVisible()) placePanel();
+  });
+
+  ipcMain.on('ball:drag-end', () => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    if (moved) savePosition();
+    else togglePanel();
+  });
+
+  ipcMain.on('ball:drag-cancel', () => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    if (moved) savePosition();
+  });
+
+  ipcMain.on('ball:menu', showMenu);
+  ipcMain.on('ball:step', (event, direction) => {
+    if (event.sender !== ball?.webContents || ![1,-1].includes(direction)) return;
+    advance(direction);
+    scheduleRotation();
+  });
+  ipcMain.on('panel:show', (event) => {
+    if (event.sender === ball?.webContents) showPanel(true);
+  });
+  let refreshing = false;
+  ipcMain.on('panel:refresh', async (event) => {
+    if (event.sender !== panel?.webContents || refreshing) return;
+    refreshing = true;
+    try {
+      await refreshAll();
+      broadcast();
+    } finally {
+      refreshing = false;
+    }
+  });
+  ipcMain.on('panel:main', (event) => {
+    if (event.sender !== panel?.webContents) return;
+    const child = require('node:child_process').spawn(magpie.resolveBin(), [], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    child.on('error', (e) => console.error(errText(e)));
+    child.unref();
+    panel.hide();
+  });
+  ipcMain.on('panel:close', () => {
+    if (panel && !panel.isDestroyed()) panel.hide();
+  });
+}
+
+async function tick() {
+  await refreshQuotas();
+  if (panel && !panel.isDestroyed() && panel.isVisible()) await refreshForPanel();
+  broadcast();
+}
+
+async function runSelftest() {
+  const errors = [];
+  const rendered = new Promise((resolve) => {
+    ipcMain.once('panel:rendered', () => resolve('ok'));
+    setTimeout(() => resolve('timeout'), 30000);
+  });
+  await refreshAll();
+  broadcast();
+  if ((await rendered) === 'timeout') errors.push('面板 30 秒内没有完成渲染');
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  await delay(800);
+  const shots = {};
+  const shoot = async (name, w) => {
+    try {
+      const img = await w.webContents.capturePage();
+      const output = path.join(__dirname, 'AIWorkSpace', 'screens');
+      fs.mkdirSync(output, { recursive: true });
+      const file = path.join(output, 'selftest-' + name + '.png');
+      fs.writeFileSync(file, img.toPNG());
+      shots[name] = { file, width: img.getSize().width, height: img.getSize().height };
+    } catch (e) {
+      errors.push(name + ' 截图失败：' + errText(e));
+    }
+  };
+  await shoot('ball', ball);
+
+  const evaluate = (code) => panel.webContents.executeJavaScript(code);
+  const metrics = await evaluate(`(() => {
+    const quota = document.querySelector('#quota');
+    const first = quota.querySelector('.pq-card');
+    const count = quota.querySelectorAll('.pq-card').length;
+    const copies = [];
+    if (first) while (copies.length + count < 14) {
+      const copy = first.cloneNode(true);
+      copies.push(copy);
+      quota.querySelector('.pq-foot').before(copy);
+    }
+    const bottom = document.querySelector('.view').getBoundingClientRect().bottom;
+    const cards = Array.from(quota.querySelectorAll('.pq-card'));
+    const visible = cards.filter(c => c.getBoundingClientRect().bottom <= bottom).length;
+    copies.forEach(c => c.remove());
+    return {visible, count, overflow: quota.scrollWidth > quota.clientWidth};
+  })()`);
+  if (metrics.overflow) errors.push('额度面板发生横向溢出');
+  for (const page of ['usage', 'route', 'quota']) {
+    const ok = await evaluate(`(() => {
+      document.querySelector('[data-page="${page}"]').click();
+      const section = document.getElementById('${page}');
+      return !section.hidden && section.childElementCount > 0 &&
+        document.querySelectorAll('section:not([hidden])').length === 1 &&
+        !document.getElementById('usage').textContent.includes('按 Agent');
+    })()`);
+    if (!ok) errors.push('页签切换失败 ' + page);
+    await delay(150);
+    placePanel();
+    await delay(200);
+    metrics[page] = [contentHeight, panel.getSize()[1]];
+    await shoot(page === 'quota' ? 'panel' : page, panel);
+    const clipped = await evaluate(
+      `document.querySelector('.view').scrollHeight - document.querySelector('.view').clientHeight > 1`,
+    );
+    if (
+      clipped &&
+      panel.getSize()[1] < PANEL_H &&
+      panel.getSize()[1] < screen.getPrimaryDisplay().workArea.height - 24
+    )
+      errors.push('面板高度不足 ' + page);
+  }
+
+  for (const id of [1, 2, 3, 0]) {
+    await evaluate('document.querySelectorAll("[data-theme]")[' + id + '].click()');
+    await delay(180);
+    placePanel();
+    await delay(150);
+    const value = await evaluate('document.body.dataset.i');
+    if (id === 3) {
+      for (const page of ['usage','route','quota']) {
+        await evaluate(`document.querySelector('[data-page="${page}"]').click()`);
+        await delay(160);
+        placePanel();
+        await delay(180);
+        await shoot('ink-'+page,panel);
+      }
+    }
+    const ballValue = await ball.webContents.executeJavaScript('document.body.dataset.i');
+    if (+value !== id || +ballValue !== id) errors.push('主题同步失败 ' + id);
+    if (
+      await evaluate(
+        'document.querySelector(".view").scrollWidth > document.querySelector(".view").clientWidth',
+      )
+    )
+      errors.push('主题横向溢出 ' + id);
+    await shoot('theme-' + id, panel);
+    await shoot('orb-' + id, ball);
+    await evaluate("document.getElementById('mode').click()");
+    await delay(120);
+    placePanel();
+    await delay(180);
+    const [cw, ch] = panel.getSize();
+    if (!compact || Math.abs(cw - 320) > 2 || Math.abs(ch - 180) > 2 ||
+        await evaluate(`document.getElementById('summary').getBoundingClientRect().bottom > innerHeight ||
+          document.body.scrollWidth > innerWidth || document.querySelectorAll('.priority').length > 3`))
+      errors.push('简约面板布局异常 ' + id);
+    panel.webContents.send('routes:data', { start: [], active: 0 });
+    await delay(80);
+    if (await evaluate("document.getElementById('live').textContent !== '路由 · 空闲'"))
+      errors.push('简约路由状态异常 ' + id);
+    await shoot('compact-' + id, panel);
+    const usage = state.usage.today;
+    const usageError = state.errors.usage;
+    state.errors.usage = '';
+    for (const [input, cacheRead, cacheWrite, cacheUnknown, expected] of [
+      [30, 80, 10, 20, '80.00%'], [10, 0, 0, 10, '—'],
+      [10, 0, 0, 0, '0.00%'], [0, 10, 0, 0, '100.00%'],
+    ]) {
+      state.usage.today = { calls: 1, input, cacheRead, cacheWrite, cacheUnknown, output: 100, cost: 0 };
+      panel.webContents.send('snapshot', snapshot());
+      await delay(45);
+      const hit = await evaluate(`(() => {
+        const cells = document.querySelectorAll('#today b');
+        return cells.length === 4 && [...cells].every(c => c.scrollWidth <= c.clientWidth)
+          ? cells[3].textContent : null;
+      })()`);
+      if (hit !== expected) errors.push('简约缓存命中率异常 ' + id + ' / ' + expected + ' / ' + hit);
+    }
+    state.usage.today = usage;
+    state.errors.usage = usageError;
+    panel.webContents.send('snapshot', snapshot());
+    await evaluate("document.getElementById('mode').click()");
+    await delay(120);
+    placePanel();
+    await delay(160);
+    if (compact || Math.abs(panel.getSize()[0] - PANEL_W) > 2) errors.push('完整面板恢复失败 ' + id);
+  }
+  const [originX, originY] = ball.getPosition();
+  const readDiameter = () => ball.webContents.executeJavaScript(
+    "document.getElementById('ball').getBoundingClientRect().width",
+  );
+  const originalSize = ballSize;
+  metrics.drag = {};
+  placePanel();
+  const initialPanelSize = panel.getSize();
+  metrics.panelDrift = 0;
+  for (const size of [48, 56, 64, 80]) {
+    ballSize = size;
+    resizeWindow(ball, size, size);
+    broadcast();
+    await delay(100);
+    const diameter = await readDiameter();
+    if (Math.abs(diameter - size * 0.91) > 0.1) errors.push('球体尺寸错误 ' + size);
+    let drift = 0;
+    let windowDrift = 0;
+    for (let step = 1; step <= 50; step++) {
+      moveBall(originX - 3 * step, originY - step);
+      placePanel();
+      panel.getSize().forEach((side, i) => {
+        metrics.panelDrift = Math.max(metrics.panelDrift, Math.abs(side - initialPanelSize[i]));
+      });
+      await delay(16);
+      for (const side of ball.getSize()) windowDrift = Math.max(windowDrift, Math.abs(side - size));
+      drift = Math.max(drift, Math.abs((await readDiameter()) - diameter));
+    }
+    metrics.drag[size] = { drift, windowDrift };
+    if (windowDrift > 2) errors.push('拖动时窗口尺寸异常 ' + size + ' / ' + windowDrift);
+    if (drift > 0.1) errors.push('拖动时球体直径变化 ' + size + ' / ' + drift);
+  }
+  if (metrics.panelDrift > 2) errors.push('拖动时面板尺寸异常 ' + metrics.panelDrift);
+  ballSize = originalSize;
+  resizeWindow(ball, ballSize, ballSize);
+  broadcast();
+  moveBall(originX, originY);
+  await delay(120);
+  const outside = { x: -10000, y: -10000 };
+  cursorPosition = () => outside;
+  const click = { before: panel.isVisible(), after: false };
+  ball.webContents.sendInputEvent({ type: 'mouseDown', x: 32, y: 32, button: 'left', clickCount: 1 });
+  ball.webContents.sendInputEvent({ type: 'mouseUp', x: 32, y: 32, button: 'left', clickCount: 1 });
+  await delay(1500);
+  click.after = panel.isVisible();
+  if (click.before === click.after) errors.push('点击悬浮球没有切换面板显示状态');
+
+  panel.hide();
+  const pointer = (type, buttons = 0) =>
+    ball.webContents.executeJavaScript(
+      "document.getElementById('ball').dispatchEvent(new MouseEvent('" +
+        type +
+        "', {buttons:" +
+        buttons +
+        '}))',
+    );
+  await pointer('mouseenter');
+  await delay(500);
+  await pointer('mouseleave');
+  await delay(650);
+  if (panel.isVisible()) errors.push('移开鼠标后误展开');
+  await pointer('mouseenter', 1);
+  await delay(1100);
+  if (panel.isVisible()) errors.push('拖动时误展开');
+  const center = (win) => {
+    const { x, y, width, height } = win.getBounds();
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  cursorPosition = () => center(ball);
+  await pointer('mouseenter');
+  await delay(850);
+  if (panel.isVisible()) errors.push('悬停不足一秒时误展开');
+  await delay(400);
+  if (!panel.isVisible()) errors.push('悬停一秒后未展开');
+  await pointer('mouseleave');
+  await pointer('mouseenter');
+  await delay(1150);
+  if (!panel.isVisible()) errors.push('重复悬停收起了面板');
+  await pointer('mouseleave');
+  cursorPosition = () => outside;
+  await delay(150);
+  cursorPosition = () => center(panel);
+  await delay(450);
+  if (!panel.isVisible()) errors.push('从悬浮球进入面板时误收起');
+  cursorPosition = () => outside;
+  await delay(150);
+  cursorPosition = () => center(ball);
+  await delay(450);
+  if (!panel.isVisible()) errors.push('从面板返回悬浮球时误收起');
+  cursorPosition = () => outside;
+  await delay(450);
+  if (panel.isVisible() || hoverWatch) errors.push('离开悬浮球和面板后未自动收起');
+  showPanel(false);
+  await delay(450);
+  if (!panel.isVisible()) errors.push('单击展开的面板被自动收起');
+  panel.hide();
+  const result = {
+    ok: errors.length === 0,
+    errors,
+    theme,
+    ballSize,
+    panelTransparency,
+    native: nativeGlass,
+    addr: state.addr,
+    quotas: state.quotas.length,
+    groups: state.groups.length,
+    usage: { today: !!state.usage.today, d7: !!state.usage.d7, d30: !!state.usage.d30 },
+    stateErrors: state.errors,
+    metrics,
+    click,
+    shots,
+  };
+  process.stdout.write('SELFTEST ' + JSON.stringify(result) + '\n');
+  app.exit(result.ok ? 0 : 1);
+}
+
+async function start() {
+  syncGlassAppearance();
+  createBall(SELFTEST);
+  createPanel(SELFTEST);
+  registerIpc();
+  if (SELFTEST) {
+    await runSelftest();
+    return;
+  }
+  if (owner) {
+    if (!applyPluginSettings()) return;
+    setInterval(applyPluginSettings, 1200);
+  }
+  await refreshQuotas();
+  broadcast();
+  scheduleRotation();
+  scheduleTick();
+}
+
+if (!SELFTEST && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_, args) => {
+    if (args.some((a) => a.startsWith('--magpie-owner='))) return;
+    if (panel && !panel.isDestroyed()) {
+      placePanel();
+      showBackdrop();
+      panel.show();
+    }
+  });
+  app.on('before-quit', () => {
+    app.isQuitting = true;
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.whenReady().then(start);
+}
+
