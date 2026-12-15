@@ -639,6 +639,23 @@ async function runSelftest() {
     await delay(200);
     metrics[page] = [contentHeight, panel.getSize()[1]];
     await shoot(page === 'quota' ? 'panel' : page, panel);
+    const target = await evaluate(`(() => {
+      const card = document.querySelector('.view section:not([hidden]) .tilt-surface');
+      if (!card) return null;
+      const r = card.getBoundingClientRect();
+      return {x: Math.floor(r.right - 1), y: Math.round(r.top + r.height / 2)};
+    })()`);
+    if (target && !await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches")) {
+      panel.webContents.sendInputEvent({type:'mouseMove', ...target});
+      await delay(180);
+      const tilt = await evaluate(`document.querySelector('.tilting')?.style.transform || ''`);
+      if (!tilt.includes('perspective(800px)')) errors.push('卡片倾斜失败 ' + page);
+      await shoot('tilt-' + page, panel);
+      panel.webContents.sendInputEvent({type:'mouseMove', x:12, y:60});
+      await delay(60);
+      if (await evaluate("!!document.querySelector('.tilting')")) errors.push('卡片移出失败 ' + page);
+      await delay(400);
+    }
     const clipped = await evaluate(
       `document.querySelector('.view').scrollHeight - document.querySelector('.view').clientHeight > 1`,
     );

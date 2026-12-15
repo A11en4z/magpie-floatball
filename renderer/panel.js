@@ -108,6 +108,47 @@
     row.append(el('span', '', name), track, el('b', '', pct + '%'), el('time', '', rel || '—'));
     return row;
   }
+  function tiltSurface(card) {
+    const surface = el('div', 'tilt-surface');
+    surface.append(card);
+    return surface;
+  }
+
+  // Measure the stationary surface so the transformed edges cannot move the hit area.
+  let tilted;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  function resetTilt() {
+    if (!tilted) return;
+    tilted.classList.remove('tilting');
+    tilted.style.removeProperty('transform');
+    tilted = null;
+  }
+  body.addEventListener('pointermove', event => {
+    const surface = event.target.closest('.tilt-surface');
+    if (!surface || event.pointerType === 'touch' || reducedMotion.matches) return resetTilt();
+    const card = surface.firstElementChild;
+    if (card !== tilted) resetTilt();
+    const rect = surface.getBoundingClientRect();
+    const x = 2 * (event.clientX - rect.left) / rect.width - 1;
+    const y = 2 * (event.clientY - rect.top) / rect.height - 1;
+    const limit = 12 / Math.max(1, Math.hypot(x, y));
+    const rx = -y * limit;
+    const ry = x * limit;
+    // Keep the near edge inside the scroll viewport as it approaches the viewer.
+    const depth = (rect.width * Math.abs(Math.sin(ry * Math.PI / 180)) +
+      rect.height * Math.abs(Math.sin(rx * Math.PI / 180))) / 2;
+    tilted = card;
+    card.classList.add('tilting');
+    card.style.transform = `perspective(800px) translateZ(-${depth}px) rotateX(${rx}deg) rotateY(${ry}deg)`;
+  });
+  body.addEventListener('pointerleave', event => {
+    if (event.target === body || event.target === tilted?.parentElement) resetTilt();
+  }, true);
+  body.addEventListener('pointercancel', resetTilt);
+  body.addEventListener('scroll', resetTilt);
+  window.addEventListener('blur', resetTilt);
+  document.addEventListener('visibilitychange', resetTilt);
+  reducedMotion.addEventListener('change', resetTilt);
   function account(q, now) {
     const card = el('div', 'pq-card q');
     const line = el('div', 'row');
@@ -151,7 +192,7 @@
     );
     head.append(el('span', 'reset', '距重置'));
     const list = el('div', 'stack');
-    for (const q of snap.quotas) list.append(account(q, snap.now));
+    for (const q of snap.quotas) list.append(tiltSurface(account(q, snap.now)));
     list.append(el('div', 'pq-foot'));
     root.append(head, list);
   }
@@ -201,7 +242,7 @@
     }
     const head = el('div', 'head');
     head.append(el('b', '', '模型分布'), el('span', 'grow'), el('span', '', '请求次数 / 费用'));
-    root.append(stats, head);
+    root.append(tiltSurface(stats), head);
     if (!u.models.length) root.append(emptyBox('暂无请求'));
     for (const m of u.models) {
       const row = el('div', 'metric');

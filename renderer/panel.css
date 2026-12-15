@@ -423,3 +423,21 @@ body.panel {
   border-radius: var(--inner);
   box-shadow: var(--lift);
 }
+
+.tilt-surface {
+  min-width: 0;
+  flex: none;
+  overflow: clip;
+  overflow-clip-margin: 3px;
+}
+.tilt-surface > * {
+  transform: perspective(800px) translateZ(0) rotateX(0deg) rotateY(0deg);
+  transition: transform .4s cubic-bezier(.22,.61,.36,1);
+}
+.tilt-surface > .tilting {
+  transition-duration: 80ms;
+  transition-timing-function: ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tilt-surface > * { transition: none; transform: none; }
+}
