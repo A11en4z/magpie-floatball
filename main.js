@@ -51,14 +51,17 @@ let pollTimer;
 let opacity = 1;
 let panelTransparency = 85;
 
+let missedChecks = 0;
 function applyPluginSettings() {
   const { readSettings } = require('./lib/settings');
   const settings = readSettings(config, owner);
   if (!settings) {
+    if (settings === null && ++missedChecks < 3) return true;
     app.isQuitting = true;
     app.quit();
     return false;
   }
+  missedChecks = 0;
   if (ballSize !== settings.size) {
     ballSize = settings.size;
     resizeWindow(ball, ballSize, ballSize);
@@ -172,6 +175,7 @@ function createBall(offscreen) {
   ball.on('closed', () => {
     clearInterval(dockTimer);
     ball = null;
+    if (owner && !SELFTEST && !app.isQuitting) app.quit();
   });
 }
 
@@ -593,6 +597,7 @@ function showMenu() {
       label: '退出悬浮球',
       click: () => {
         app.isQuitting = true;
+        if (owner) return app.exit(require('./lib/settings').MANUAL_EXIT);
         app.quit();
       },
     },
@@ -1356,6 +1361,11 @@ async function start() {
     return;
   }
   if (owner) {
+    app.on('render-process-gone', (_, contents) => {
+      if (!app.isQuitting && (contents === ball?.webContents || contents === panel?.webContents)) {
+        app.exit(1);
+      }
+    });
     if (!applyPluginSettings()) return;
     setInterval(applyPluginSettings, 1200);
   }
