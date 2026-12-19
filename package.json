@@ -1,6 +1,6 @@
 {
   "name": "magpie-floatball",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "description": "Magpie 桌面悬浮球插件 · 额度、用量与实时路由 / A floating Windows dashboard for Magpie",
   "main": "main.js",

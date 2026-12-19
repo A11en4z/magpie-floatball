@@ -1,6 +1,7 @@
 'use strict';
 const { app, BaseWindow, BrowserWindow, Menu, ipcMain, screen, nativeTheme } = require('electron');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const magpie = require('./lib/magpie');
 const {codexAccounts, refreshProviders, mergeReadings} = require('./lib/controls');
@@ -65,7 +66,7 @@ function applyPluginSettings() {
   if (ballSize !== settings.size) {
     ballSize = settings.size;
     resizeWindow(ball, ballSize, ballSize);
-    settleBall(dock);
+    settleBall(dock, { preserveTuck: true });
     broadcast();
   }
   if (settings.opacity !== opacity) {
@@ -163,14 +164,19 @@ function createBall(offscreen) {
     alwaysOnTop: true,
     skipTaskbar: true,
     hasShadow: false,
-    show: !offscreen,
+    show: false,
     backgroundColor: '#00000000',
     webPreferences: webPrefs(offscreen),
   });
   ball.setAlwaysOnTop(true, 'screen-saver');
   ball.loadFile(path.join(__dirname, 'renderer', 'ball.html'));
+  if (!offscreen) {
+    ball.once('ready-to-show', () => {
+      if (!fullscreenActive && ball && !ball.isDestroyed()) ball.showInactive();
+    });
+  }
   if (!SELFTEST) ball.webContents.once('did-finish-load', () => {
-    settleBall(['left', 'right'].includes(saved?.dock) ? saved.dock : null);
+    settleBall(['left', 'right'].includes(saved?.dock) ? saved.dock : null, { restoring: true });
   });
   ball.on('closed', () => {
     clearInterval(dockTimer);
@@ -295,6 +301,8 @@ let menuOpen = false;
 let dockPanelPending = false;
 let restoreOpen = false;
 let releasePoint = null;
+let fullscreenActive = false;
+let fullscreenMonitor;
 
 function undockBall() {
   if (!dock) return;
@@ -308,15 +316,21 @@ function undockBall() {
   broadcast();
 }
 
-function tuck(value) {
-  if (tucked === value) return;
-  tucked = value;
-  ball.setIgnoreMouseEvents(value);
-  const shift = value ? (dock === 'right' ? 1 : -1) * (ballSize - PEEK) : 0;
+function applyShift() {
+  if (!ball || ball.isDestroyed()) return;
+  const shift = tucked ? (dock === 'right' ? 1 : -1) * (ballSize - PEEK) : 0;
   ball.webContents.send('ball:shift', shift);
 }
 
+function tuck(value) {
+  if (!ball || ball.isDestroyed() || tucked === value) return;
+  tucked = value;
+  ball.setIgnoreMouseEvents(value);
+  applyShift();
+}
+
 function watchDock() {
+  if (fullscreenActive) return;
   const point = cursorPosition();
   const b = ball.getBounds();
   const inside = point.y >= b.y && point.y < b.y + b.height && point.x >= b.x && point.x < b.x + b.width;
@@ -335,18 +349,46 @@ function watchDock() {
   }
 }
 
-function settleBall(side) {
+function settleBall(side, { restoring = false, preserveTuck = false } = {}) {
   clearInterval(dockTimer);
-  tuck(false);
+  if (!preserveTuck) tuck(false);
   const b = ball.getBounds();
   const wa = screen.getDisplayMatching(b).workArea;
   const right = wa.x + wa.width - ballSize;
-  const next = side || (b.x <= wa.x + SNAP ? 'left' : b.x >= right - SNAP ? 'right' : null);
+  if (preserveTuck && !dock) {
+    const x = Math.max(wa.x, Math.min(b.x, wa.x + wa.width - ballSize));
+    const y = Math.max(wa.y, Math.min(b.y, wa.y + wa.height - ballSize));
+    moveBall(x, y);
+    if (panel?.isVisible()) placePanel();
+    return;
+  }
+  const requested = restoring ? (side === 'left' || side === 'right' ? side : null) : side;
+  const next = requested || (b.x <= wa.x + SNAP ? 'left' : b.x >= right - SNAP ? 'right' : null);
   if (dock && !next) undockBall();
-  const entering = !dock && !!next;
+  const entering = !restoring && !preserveTuck && !dock && !!next;
   dock = next;
   const y = Math.max(wa.y, Math.min(b.y, wa.y + wa.height - ballSize));
   moveBall(dock === 'right' ? right : dock === 'left' ? wa.x : b.x, y);
+  if (restoring) {
+    if (dock) {
+      awaySince = 0;
+      tuck(true);
+      dockTimer = setInterval(watchDock, 40);
+    }
+    return;
+  }
+  if (preserveTuck) {
+    if (dock) {
+      awaySince = 0;
+      if (tucked) {
+        if (ball && !ball.isDestroyed()) ball.setIgnoreMouseEvents(true);
+        applyShift();
+      }
+      dockTimer = setInterval(watchDock, 40);
+    }
+    if (panel?.isVisible()) placePanel();
+    return;
+  }
   if (entering) {
     restoreOpen = panel.isVisible() && !hoverWatch;
     stopHoverWatch();
@@ -380,6 +422,57 @@ function placePanel() {
   x = Math.max(wa.x, Math.min(x, wa.x + wa.width - pw));
   y = Math.max(wa.y, Math.min(y, wa.y + wa.height - ph));
   panel.setBounds({ x: Math.round(x), y: Math.round(y), width: pw, height: ph });
+}
+
+function enterFullscreenGuard() {
+  if (fullscreenActive) return;
+  fullscreenActive = true;
+  clearInterval(dockTimer);
+  dockTimer = null;
+  stopHoverWatch();
+  drag = null;
+  if (panel && !panel.isDestroyed()) panel.hide();
+  if (backdrop && !backdrop.isDestroyed()) backdrop.hide();
+  if (ball && !ball.isDestroyed()) ball.hide();
+}
+
+function leaveFullscreenGuard() {
+  if (!fullscreenActive) return;
+  fullscreenActive = false;
+  if (!ball || ball.isDestroyed()) return;
+  if (dock) {
+    awaySince = 0;
+    clearInterval(dockTimer);
+    if (!tucked) {
+      tuck(true);
+    } else {
+      ball.setIgnoreMouseEvents(true);
+      applyShift();
+    }
+    dockTimer = setInterval(watchDock, 40);
+  }
+  ball.showInactive();
+}
+
+function startFullscreenMonitor() {
+  if (SELFTEST || process.platform !== 'win32') return;
+  const { createFullscreenMonitor } = require('./lib/fullscreen');
+  fullscreenMonitor = createFullscreenMonitor({
+    parentPid: process.pid,
+    excludeExes: [process.execPath],
+    onChange: (active) => { if (active) enterFullscreenGuard(); else leaveFullscreenGuard(); }
+  });
+}
+
+let instanceServer = null;
+function holdInstancePipe() {
+  if (SELFTEST) return;
+  try {
+    const { instancePipe } = require('./lib/settings');
+    instanceServer = net.createServer(socket => socket.destroy());
+    instanceServer.on('error', () => {});
+    instanceServer.listen(instancePipe(config));
+  } catch {}
 }
 
 function snapshot() {
@@ -500,7 +593,7 @@ function watchHoverPanel() {
 }
 
 async function showPanel(hover) {
-  if (drag || !panel || panel.isDestroyed() || panel.isVisible()) return;
+  if (fullscreenActive || drag || !panel || panel.isDestroyed() || panel.isVisible()) return;
   tuck(false);
   placePanel();
   showBackdrop();
@@ -1352,6 +1445,7 @@ async function checkPanelInteractions({evaluate, shoot, delay, errors, metrics, 
 
 async function start() {
   syncGlassAppearance();
+  startFullscreenMonitor();
   if (owner && !SELFTEST) ballSize = require('./lib/settings').readSettings(config, owner)?.size ?? ballSize;
   createBall(SELFTEST);
   createPanel(SELFTEST && !nativePanelTest);
@@ -1371,7 +1465,7 @@ async function start() {
   }
   const restoreDock = () => {
     if (!ball || ball.isDestroyed() || drag) return;
-    settleBall(dock);
+    settleBall(dock, { preserveTuck: true });
   };
   screen.on('display-removed', restoreDock);
   screen.on('display-metrics-changed', restoreDock);
@@ -1384,8 +1478,10 @@ async function start() {
 if (!SELFTEST && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  if (!SELFTEST) holdInstancePipe();
   app.on('second-instance', (_, args) => {
     if (args.some((a) => a.startsWith('--magpie-owner='))) return;
+    if (fullscreenActive) return;
     if (panel && !panel.isDestroyed()) {
       placePanel();
       showBackdrop();
@@ -1394,7 +1490,16 @@ if (!SELFTEST && !app.requestSingleInstanceLock()) {
   });
   app.on('before-quit', () => {
     app.isQuitting = true;
+    fullscreenMonitor?.stop();
   });
+  app.on('will-quit', () => {
+    fullscreenMonitor?.stop();
+    if (instanceServer) {
+      try { instanceServer.close(); } catch {}
+      instanceServer = null;
+    }
+  });
+  process.on('exit', () => fullscreenMonitor?.stop());
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(start);
 }
